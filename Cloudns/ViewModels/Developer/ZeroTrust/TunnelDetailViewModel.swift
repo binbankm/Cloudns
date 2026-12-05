@@ -61,6 +61,7 @@ final class TunnelDetailViewModel: BaseLoadableViewModel {
             try await tunnelService.updateTunnelConfigurations(accountId: accountId, tunnelId: tunnel.id, ingressRules: updated)
             self.ingressRules = updated
         } catch {
+            reportActionError(error)
         }
     }
     

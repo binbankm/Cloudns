@@ -31,27 +31,37 @@ final class EmailRoutingService: EmailRoutingServiceProtocol {
     }
     
     func enableEmailRouting(zoneId: String) async throws -> EmailRoutingSettings? {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/email/routing/enable", method: "POST")
-        let (settings, _): (EmailRoutingSettings?, ResultInfo?) = try await client.performRequest(request)
-        return settings
+        // `POST /email/routing/enable` is deprecated; the official replacement is `POST /email/routing/dns`.
+        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/email/routing/dns", method: "POST", body: Data("{}".utf8))
+        try await performEmailRoutingDNSRequest(request)
+        return try await getEmailRoutingSettings(zoneId: zoneId)
     }
     
     func disableEmailRouting(zoneId: String) async throws -> EmailRoutingSettings? {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/email/routing/disable", method: "POST")
-        let (settings, _): (EmailRoutingSettings?, ResultInfo?) = try await client.performRequest(request)
-        return settings
+        // `POST /email/routing/disable` is deprecated; the official replacement is `DELETE /email/routing/dns`.
+        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/email/routing/dns", method: "DELETE", body: Data("{}".utf8))
+        try await performEmailRoutingDNSRequest(request)
+        return try await getEmailRoutingSettings(zoneId: zoneId)
+    }
+    
+    /// The `/email/routing/dns` responses differ between enable (settings object) and disable
+    /// (list of DNS records), so only the `success` flag is checked and settings are re-read afterwards.
+    private func performEmailRoutingDNSRequest(_ request: URLRequest) async throws {
+        struct Envelope: Decodable { let success: Bool }
+        let data = try await client.performDataRequest(request)
+        if let envelope = try? JSONDecoder().decode(Envelope.self, from: data), !envelope.success {
+            throw APIError.fromCloudflareResponse(data: data, statusCode: 200, defaultMessage: "Email Routing request failed")
+        }
     }
     
     func getEmailRoutingRules(zoneId: String) async throws -> [EmailRoutingRule] {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/email/routing/rules")
-        let (rules, _): ([EmailRoutingRule]?, ResultInfo?) = try await client.performRequest(request)
-        return rules ?? []
+        let rules: [EmailRoutingRule] = try await PaginatedFetch.allPages(path: "zones/\(zoneId)/email/routing/rules", perPage: 50)
+        return rules
     }
     
     func getEmailDestinations(accountId: String) async throws -> [EmailDestinationAddress] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/email/routing/addresses")
-        let (destinations, _): ([EmailDestinationAddress]?, ResultInfo?) = try await client.performRequest(request)
-        return destinations ?? []
+        let destinations: [EmailDestinationAddress] = try await PaginatedFetch.allPages(path: "accounts/\(accountId)/email/routing/addresses", perPage: 50)
+        return destinations
     }
     
     func createDestinationAddress(accountId: String, email: String) async throws -> EmailDestinationAddress {

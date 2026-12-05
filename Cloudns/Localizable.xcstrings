@@ -208131,6 +208131,259 @@
           }
         }
       }
+    },
+    "All API keys are stored in the iOS Keychain and are only available on this device after it has been unlocked.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All API keys are stored in the iOS Keychain and are only available on this device after it has been unlocked."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有 API 密钥都存储在 iOS 钥匙串中，仅在本机解锁后可用。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有 API 金鑰都儲存在 iOS 鑰匙圈中，僅在本機解鎖後可用。"
+          }
+        }
+      }
+    },
+    "Cloudns is locked": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudns is locked"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudns 已锁定"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cloudns 已鎖定"
+          }
+        }
+      }
+    },
+    "Deploy to Production?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deploy to Production?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部署到生产环境？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "部署到正式環境？"
+          }
+        }
+      }
+    },
+    "No Changes to Deploy": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Changes to Deploy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没有需要部署的改动"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "沒有需要部署的變更"
+          }
+        }
+      }
+    },
+    "Rules that forward to '%@' will stop delivering mail. Are you sure you want to delete this destination?": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rules that forward to '%@' will stop delivering mail. Are you sure you want to delete this destination?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "转发到“%@”的规则将无法再投递邮件。确定要删除这个目标地址吗？"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轉寄到「%@」的規則將無法再投遞郵件。確定要刪除這個目標位址嗎？"
+          }
+        }
+      }
+    },
+    "The edited code of %@ will go live on '%@' immediately. Bindings and compatibility settings are kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The edited code of %1$@ will go live on '%2$@' immediately. Bindings and compatibility settings are kept."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 的修改将立即在“%2$@”上线，绑定和兼容性设置保持不变。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 的修改將立即在「%2$@」上線，綁定與相容性設定保持不變。"
+          }
+        }
+      }
+    },
+    "The rule no longer exists. Please refresh and try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The rule no longer exists. Please refresh and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该规则已不存在，请刷新后重试。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該規則已不存在，請重新整理後再試。"
+          }
+        }
+      }
+    },
+    "This Worker contains binary modules (e.g. WebAssembly) and cannot be saved from the app. Please deploy it with Wrangler.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Worker contains binary modules (e.g. WebAssembly) and cannot be saved from the app. Please deploy it with Wrangler."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Worker 含有二进制模块（如 WebAssembly），无法在 App 内保存，请用 Wrangler 部署。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此 Worker 含有二進位模組（如 WebAssembly），無法在 App 內儲存，請使用 Wrangler 部署。"
+          }
+        }
+      }
+    },
+    "This deployment has no version information and cannot be rolled back.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This deployment has no version information and cannot be rolled back."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该部署没有版本信息，无法回滚。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "該部署沒有版本資訊，無法回滾。"
+          }
+        }
+      }
+    },
+    "Unable to determine the Worker's main module.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to determine the Worker's main module."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法确定 Worker 的主模块。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法確定 Worker 的主模組。"
+          }
+        }
+      }
+    },
+    "Worker source has not been loaded yet.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worker source has not been loaded yet."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worker 源代码尚未加载。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Worker 原始碼尚未載入。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

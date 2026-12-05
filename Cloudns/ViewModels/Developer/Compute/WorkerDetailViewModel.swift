@@ -58,14 +58,31 @@ final class WorkerDetailViewModel: BaseLoadableViewModel {
             try await workerService.setWorkerSubdomain(accountId: accountId, scriptName: worker.id, enabled: enabled)
             self.subdomain = try? await workerService.getWorkerSubdomain(accountId: accountId, scriptName: worker.id)
         } catch {
+            reportActionError(error)
         }
         isSubdomainUpdating = false
     }
 
-    func deployScript(code: String, isModule: Bool) async throws {
+    /// Whether the loaded script can be safely saved from the in-app editor.
+    var canSaveScript: Bool {
+        guard let result = scriptResult else { return false }
+        return !result.hasBinaryModules && result.mainModuleName != nil && !result.modules.isEmpty
+    }
+    
+    /// Saves edited module code (module name → code). Untouched modules, bindings and
+    /// compatibility settings are preserved (uses `PUT .../content`).
+    func deployScript(editedModules: [String: String]) async throws {
+        guard let result = scriptResult else {
+            throw APIError.cloudflareError(String(localized: "Worker source has not been loaded yet."))
+        }
         isDeploying = true
         defer { isDeploying = false }
-        try await workerService.uploadWorkerScript(accountId: accountId, scriptName: worker.id, code: code, isModule: isModule)
+        try await workerService.updateWorkerScriptContent(
+            accountId: accountId,
+            scriptName: worker.id,
+            content: result,
+            editedModules: editedModules
+        )
         await fetchDetails()
     }
 }

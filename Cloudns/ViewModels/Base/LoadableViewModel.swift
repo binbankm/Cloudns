@@ -46,6 +46,14 @@ open class BaseLoadableViewModel: ObservableObject, LoadableViewModelProtocol {
         isLoading = false
     }
     
+    /// Surfaces a failed user action (delete / toggle / save) as an error toast without
+    /// replacing the already-loaded content with a full-screen error state.
+    public func reportActionError(_ error: Error) {
+        if error is CancellationError { return }
+        let message = APIError.formatCloudflareError(error.localizedDescription)
+        ToastManager.shared.showError(LocalizedStringKey(message))
+    }
+    
     public func resetLoadingState() {
         self.isLoading = false
         self.hasFetchedData = false

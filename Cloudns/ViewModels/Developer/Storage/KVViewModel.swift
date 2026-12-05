@@ -91,7 +91,7 @@ class KVViewModel: BaseLoadableViewModel {
     func fetchKeys(for namespaceId: String) async {
         isLoading = true
         do {
-            self.keys = try await kvService.listKVKeys(accountId: accountId, namespaceId: namespaceId, prefix: nil, limit: 100)
+            self.keys = try await kvService.listKVKeys(accountId: accountId, namespaceId: namespaceId, prefix: nil, limit: 1000)
         } catch {
             self.errorMessage = error.localizedDescription
         }

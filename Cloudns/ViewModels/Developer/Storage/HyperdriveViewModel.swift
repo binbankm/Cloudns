@@ -42,6 +42,7 @@ final class HyperdriveViewModel: BaseLoadableViewModel {
             try await hyperdriveService.deleteHyperdriveConfig(accountId: accountId, configId: id)
             await fetchConfigs()
         } catch {
+            reportActionError(error)
         }
     }
 }

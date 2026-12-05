@@ -21,6 +21,14 @@ struct ContentView: View {
     @ObservedObject private var router = DeepLinkRouter.shared
     @ObservedObject private var themeManager = ThemeManager.shared
     
+    /// Deep link received while the app was locked; opened only after a successful unlock.
+    @State private var pendingDeepLink: URL?
+    
+    /// Whether the App Lock shield window must cover every window (including sheets).
+    private var shouldShowLockShield: Bool {
+        hasSeenOnboarding && isLoggedIn && isAppLockEnabled && (!authManager.isUnlocked || scenePhase != .active)
+    }
+    
     var currentLocale: Locale {
         if appLanguage == "system" {
             return Locale.autoupdatingCurrent
@@ -105,9 +113,18 @@ struct ContentView: View {
         .onAppear {
             _ = AccountManager.shared
             WidgetDataStore.shared.notifyWidgetsToReload()
+            AppLockShieldController.shared.setVisible(shouldShowLockShield)
             if isAppLockEnabled && !authManager.isUnlocked {
                 authManager.authenticate()
             }
+        }
+        .onChange(of: shouldShowLockShield) { visible in
+            AppLockShieldController.shared.setVisible(visible)
+        }
+        .onChange(of: authManager.isUnlocked) { unlocked in
+            guard unlocked, let url = pendingDeepLink else { return }
+            pendingDeepLink = nil
+            DeepLinkRouter.shared.handle(url: url, currentTab: $selectedTab)
         }
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
@@ -118,7 +135,14 @@ struct ContentView: View {
             }
         }
         .onOpenURL { url in
-            DeepLinkRouter.shared.handle(url: url, currentTab: $selectedTab)
+            // Never open a deep link (e.g. from a widget) while the app is locked:
+            // queue it and open it after Face ID / passcode succeeds.
+            if isAppLockEnabled && !authManager.isUnlocked {
+                pendingDeepLink = url
+                authManager.authenticate()
+            } else {
+                DeepLinkRouter.shared.handle(url: url, currentTab: $selectedTab)
+            }
         }
         .sheet(item: $router.activeDestination) { dest in
             NavigationStack {

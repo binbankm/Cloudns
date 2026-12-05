@@ -16,7 +16,7 @@ final class RedirectRulesService: RedirectRulesServiceProtocol {
     private init() {}
     
     func getRedirectRules(zoneId: String) async throws -> [RedirectRuleItem] {
-        let rs = try? await wafRulesService.fetchRulesetByPhase(zoneId: zoneId, phase: "http_request_dynamic_redirect")
+        let rs = try await wafRulesService.fetchRulesetByPhase(zoneId: zoneId, phase: "http_request_dynamic_redirect")
         guard let rules = rs?.rules else { return [] }
         return rules.compactMap { (r: WAFRule) -> RedirectRuleItem? in
             guard let ap = r.action_parameters else { return nil }
@@ -40,7 +40,7 @@ final class RedirectRulesService: RedirectRulesServiceProtocol {
         statusCode: Int,
         preserveQueryString: Bool = false
     ) async throws {
-        let rs = try? await wafRulesService.fetchRulesetByPhase(zoneId: zoneId, phase: "http_request_dynamic_redirect")
+        let rs = try await wafRulesService.fetchRulesetByPhase(zoneId: zoneId, phase: "http_request_dynamic_redirect")
         let actionParam = ActionParameters(
             from_value: ActionParameters.FromValue(
                 status_code: statusCode,

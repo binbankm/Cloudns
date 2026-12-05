@@ -44,17 +44,12 @@ final class SecuritySettingsService: SecuritySettingsServiceProtocol {
     }
 
     func getSecuritySettings(zoneId: String) async throws -> (level: String, challengeTTL: Int, browserCheck: Bool, botFightMode: Bool) {
-        let allSettings = (try? await fetchZoneSettings(zoneId: zoneId)) ?? []
-        
         var secLevel: ZoneSetting?
         var ttl: ZoneSetting?
         var browser: ZoneSetting?
         
-        if !allSettings.isEmpty {
-            secLevel = allSettings.first(where: { $0.id == "security_level" })
-            ttl = allSettings.first(where: { $0.id == "challenge_ttl" })
-            browser = allSettings.first(where: { $0.id == "browser_check" })
-        } else {
+        // Each setting is read individually: bulk `GET /zones/{id}/settings` is deprecated.
+        do {
             async let sec = try? getSetting(zoneId: zoneId, settingName: "security_level")
             async let t = try? getSetting(zoneId: zoneId, settingName: "challenge_ttl")
             async let b = try? getSetting(zoneId: zoneId, settingName: "browser_check")
@@ -101,17 +96,12 @@ final class SecuritySettingsService: SecuritySettingsServiceProtocol {
     // MARK: - Scrape Shield
     
     func getScrapeShieldSettings(zoneId: String) async throws -> (emailObfuscation: String, serverSideExcludes: String, hotlinkProtection: String) {
-        let allSettings = (try? await fetchZoneSettings(zoneId: zoneId)) ?? []
-        
         var email: ZoneSetting?
         var sse: ZoneSetting?
         var hotlink: ZoneSetting?
         
-        if !allSettings.isEmpty {
-            email = allSettings.first(where: { $0.id == "email_obfuscation" })
-            sse = allSettings.first(where: { $0.id == "server_side_exclude" })
-            hotlink = allSettings.first(where: { $0.id == "hotlink_protection" })
-        } else {
+        // Each setting is read individually: bulk `GET /zones/{id}/settings` is deprecated.
+        do {
             async let e = try? getSetting(zoneId: zoneId, settingName: "email_obfuscation")
             async let s = try? getSetting(zoneId: zoneId, settingName: "server_side_exclude")
             async let h = try? getSetting(zoneId: zoneId, settingName: "hotlink_protection")
@@ -154,7 +144,7 @@ final class SecuritySettingsService: SecuritySettingsServiceProtocol {
     // MARK: - WAF Rulesets
     
     func getWAFRules(zoneId: String) async throws -> [WAFRule] {
-        let rs = try? await wafRulesService.fetchRulesetByPhase(zoneId: zoneId, phase: "http_request_firewall_custom")
+        let rs = try await wafRulesService.fetchRulesetByPhase(zoneId: zoneId, phase: "http_request_firewall_custom")
         return rs?.rules ?? []
     }
     

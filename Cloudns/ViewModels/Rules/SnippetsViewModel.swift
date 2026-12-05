@@ -32,6 +32,7 @@ final class SnippetsViewModel: BaseLoadableViewModel {
             await fetchSnippets(zoneId: zoneId)
             return true
         } catch {
+            reportActionError(error)
             return false
         }
     }
@@ -42,6 +43,7 @@ final class SnippetsViewModel: BaseLoadableViewModel {
             await fetchSnippets(zoneId: zoneId)
             return true
         } catch {
+            reportActionError(error)
             return false
         }
     }
@@ -52,6 +54,7 @@ final class SnippetsViewModel: BaseLoadableViewModel {
             await fetchSnippets(zoneId: zoneId)
             return true
         } catch {
+            reportActionError(error)
             return false
         }
     }
@@ -62,6 +65,7 @@ final class SnippetsViewModel: BaseLoadableViewModel {
             await fetchSnippets(zoneId: zoneId)
             return true
         } catch {
+            reportActionError(error)
             return false
         }
     }

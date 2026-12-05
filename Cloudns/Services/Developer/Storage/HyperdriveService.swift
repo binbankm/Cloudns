@@ -19,9 +19,8 @@ final class HyperdriveService: HyperdriveServiceProtocol {
     }
     
     func listHyperdriveConfigs(accountId: String) async throws -> [HyperdriveConfig] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/hyperdrive/configs")
-        let (configs, _): ([HyperdriveConfig]?, ResultInfo?) = try await client.performRequest(request)
-        return configs ?? []
+        let configs: [HyperdriveConfig] = try await PaginatedFetch.allPages(path: "accounts/\(accountId)/hyperdrive/configs", perPage: 100)
+        return configs
     }
     
     func createHyperdriveConfig(accountId: String, payload: HyperdriveCreate) async throws -> HyperdriveConfig {

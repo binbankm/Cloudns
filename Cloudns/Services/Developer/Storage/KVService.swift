@@ -31,9 +31,9 @@ final class KVService: KVServiceProtocol {
     }
     
     func listKVNamespaces(accountId: String) async throws -> [KVNamespace] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/storage/kv/namespaces")
-        let (namespaces, _): ([KVNamespace]?, ResultInfo?) = try await client.performRequest(request)
-        return namespaces ?? []
+        // Default page size is 20; fetch every page.
+        let namespaces: [KVNamespace] = try await PaginatedFetch.allPages(path: "accounts/\(accountId)/storage/kv/namespaces", perPage: 100)
+        return namespaces
     }
     
     func createKVNamespace(accountId: String, title: String) async throws -> KVNamespace {
@@ -52,7 +52,7 @@ final class KVService: KVServiceProtocol {
     }
     
     func getKVKeys(accountId: String, namespaceId: String) async throws -> [KVKey] {
-        try await listKVKeys(accountId: accountId, namespaceId: namespaceId, prefix: nil, limit: 100)
+        try await listKVKeys(accountId: accountId, namespaceId: namespaceId, prefix: nil, limit: 1000)
     }
     
     func listKVKeys(accountId: String, namespaceId: String, prefix: String? = nil, limit: Int = 100) async throws -> [KVKey] {
@@ -60,9 +60,12 @@ final class KVService: KVServiceProtocol {
         if let p = prefix, !p.isEmpty {
             queryItems.append(URLQueryItem(name: "prefix", value: p))
         }
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/storage/kv/namespaces/\(namespaceId)/keys", queryItems: queryItems)
-        let (keys, _): ([KVKey]?, ResultInfo?) = try await client.performRequest(request)
-        return keys ?? []
+        // `limit` is the page size; follow `result_info.cursor` to list every key.
+        let keys: [KVKey] = try await PaginatedFetch.allCursorPages(
+            path: "accounts/\(accountId)/storage/kv/namespaces/\(namespaceId)/keys",
+            queryItems: queryItems
+        )
+        return keys
     }
     
     func getKVValue(accountId: String, namespaceId: String, key: String) async throws -> String {

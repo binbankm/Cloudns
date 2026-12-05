@@ -29,7 +29,16 @@ final class AIService: AIServiceProtocol {
     }
     
     func createAIGateway(accountId: String, id: String) async throws {
-        let payload: [String: Any] = ["id": id, "collect_logs": true]
+        // cache_ttl, cache_invalidate_on_update, rate_limiting_interval and rate_limiting_limit
+        // are required by the API; 0 / false means caching and rate limiting are off.
+        let payload: [String: Any] = [
+            "id": id,
+            "collect_logs": true,
+            "cache_ttl": 0,
+            "cache_invalidate_on_update": false,
+            "rate_limiting_interval": 0,
+            "rate_limiting_limit": 0
+        ]
         let data = try JSONSerialization.data(withJSONObject: payload)
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/ai-gateway/gateways", method: "POST", body: data)
         struct Res: Codable { let id: String? }

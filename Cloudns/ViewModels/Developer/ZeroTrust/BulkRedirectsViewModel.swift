@@ -42,6 +42,7 @@ final class BulkRedirectsViewModel: BaseLoadableViewModel {
             try await bulkRedirectService.deleteRedirectList(accountId: accountId, listId: id)
             await fetchLists()
         } catch {
+            reportActionError(error)
         }
     }
 }

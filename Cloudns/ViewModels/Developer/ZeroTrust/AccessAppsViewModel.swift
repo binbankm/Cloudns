@@ -71,6 +71,8 @@ final class AccessAppsViewModel: BaseLoadableViewModel {
             try await accessService.deleteAccessApp(accountId: targetId, appId: id)
             await fetchApps()
         } catch {
+            reportActionError(error)
+            await fetchApps()
         }
     }
 }

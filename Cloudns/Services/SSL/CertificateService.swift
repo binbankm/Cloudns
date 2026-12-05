@@ -49,8 +49,6 @@ final class CertificateService: CertificateServiceProtocol {
         opportunisticOnion: Bool,
         hsts: (enabled: Bool, maxAge: Int, subdomains: Bool, nosniff: Bool, preload: Bool)
     ) {
-        let allSettings = (try? await fetchZoneSettings(zoneId: zoneId)) ?? []
-        
         var s: ZoneSetting?
         var h: ZoneSetting?
         var r: ZoneSetting?
@@ -60,16 +58,8 @@ final class CertificateService: CertificateServiceProtocol {
         var oo: ZoneSetting?
         var sh: ZoneSetting?
         
-        if !allSettings.isEmpty {
-            s = allSettings.first(where: { $0.id == "ssl" })
-            h = allSettings.first(where: { $0.id == "always_use_https" })
-            r = allSettings.first(where: { $0.id == "automatic_https_rewrites" })
-            mt = allSettings.first(where: { $0.id == "min_tls_version" })
-            t = allSettings.first(where: { $0.id == "tls_1_3" })
-            oe = allSettings.first(where: { $0.id == "opportunistic_encryption" })
-            oo = allSettings.first(where: { $0.id == "opportunistic_onion" })
-            sh = allSettings.first(where: { $0.id == "security_header" })
-        } else {
+        // Each setting is read individually: bulk `GET /zones/{id}/settings` is deprecated.
+        do {
             async let ssl = try? getSetting(zoneId: zoneId, settingName: "ssl")
             async let https = try? getSetting(zoneId: zoneId, settingName: "always_use_https")
             async let rewrites = try? getSetting(zoneId: zoneId, settingName: "automatic_https_rewrites")
@@ -167,9 +157,8 @@ final class CertificateService: CertificateServiceProtocol {
     // MARK: - Edge Certificates
     
     func getCertificates(zoneId: String) async throws -> [CertificatePack] {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/ssl/certificate_packs")
-        let (certs, _): ([CertificatePack]?, ResultInfo?) = try await client.performRequest(request)
-        return certs ?? []
+        let certs: [CertificatePack] = try await PaginatedFetch.allPages(path: "zones/\(zoneId)/ssl/certificate_packs", perPage: 50)
+        return certs
     }
     
     func getUniversalSSLSetting(zoneId: String) async throws -> Bool {

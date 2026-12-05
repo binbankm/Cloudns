@@ -61,14 +61,31 @@ final class WAFRulesService: WAFRulesServiceProtocol {
     
     private init() {}
     
+    /// Returns `nil` only when the phase entry point does not exist yet (HTTP 404).
+    /// Any other failure is thrown so callers never mistake a failed read for an empty
+    /// ruleset and then overwrite the existing rules.
     func fetchRulesetByPhase(zoneId: String, phase: String) async throws -> Ruleset? {
-        do {
-            let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/rulesets/phases/\(phase)/entrypoint")
-            let (ruleset, _): (Ruleset?, ResultInfo?) = try await client.performRequest(request)
-            return ruleset
-        } catch {
+        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/rulesets/phases/\(phase)/entrypoint")
+        let (data, httpResponse) = try await client.performRawRequest(request)
+        if httpResponse.statusCode == 404 {
             return nil
         }
+        if httpResponse.statusCode == 401 {
+            throw APIError.unauthorized
+        }
+        guard (200...299).contains(httpResponse.statusCode) else {
+            throw APIError.fromCloudflareResponse(data: data, statusCode: httpResponse.statusCode, defaultMessage: "HTTP \(httpResponse.statusCode)")
+        }
+        let decoded: CloudflareResponse<Ruleset>
+        do {
+            decoded = try JSONDecoder().decode(CloudflareResponse<Ruleset>.self, from: data)
+        } catch {
+            throw APIError.decodingError(error.localizedDescription)
+        }
+        guard decoded.success else {
+            throw APIError.fromCloudflareResponse(data: data, statusCode: httpResponse.statusCode)
+        }
+        return decoded.result
     }
     
     func updateRulesetRules(zoneId: String, phase: String, rules: [WAFRule]) async throws -> Ruleset {
@@ -176,6 +193,21 @@ final class WAFRulesService: WAFRulesServiceProtocol {
         ratelimit: RateLimitConfig?,
         actionParameters: ActionParameters?
     ) async throws -> Ruleset {
+        // PUT on the entry point replaces every rule in the phase. Re-check first: if the entry point
+        // already exists (e.g. the screen's earlier read failed), append the rule instead of overwriting.
+        // A failed read throws here, so nothing is written.
+        if let existing = try await fetchRulesetByPhase(zoneId: zoneId, phase: phase) {
+            return try await createWAFRule(
+                zoneId: zoneId,
+                rulesetId: existing.id,
+                action: action,
+                expression: expression,
+                description: description,
+                enabled: enabled,
+                ratelimit: ratelimit,
+                actionParameters: actionParameters
+            )
+        }
         var rulePayload: [String: Any] = [
             "action": action,
             "expression": expression,

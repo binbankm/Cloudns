@@ -87,9 +87,23 @@ final class R2Service: R2ServiceProtocol {
         let (_, _): (DeleteRes?, ResultInfo?) = try await client.performRequest(request)
     }
     
+    /// Upper bound for automatic cursor paging (1,000 objects per page).
+    private static let maxObjectPages = 50
+    
     func getR2Objects(accountId: String, bucketName: String) async throws -> [R2Object] {
-        let res = try await listR2Objects(accountId: accountId, bucketName: bucketName)
-        return res.objects
+        // The list endpoint returns at most one page per call; follow `result_info.cursor`
+        // while `is_truncated` is true so buckets with many objects are listed completely.
+        var all: [R2Object] = []
+        var cursor: String?
+        var pages = 0
+        repeat {
+            let res = try await listR2Objects(accountId: accountId, bucketName: bucketName, prefix: nil, cursor: cursor)
+            all.append(contentsOf: res.objects)
+            pages += 1
+            guard res.isTruncated, let next = res.cursor, !next.isEmpty, next != cursor else { break }
+            cursor = next
+        } while pages < Self.maxObjectPages
+        return all
     }
     
     func listR2Objects(accountId: String, bucketName: String, prefix: String? = nil, cursor: String? = nil) async throws -> (objects: [R2Object], cursor: String?, isTruncated: Bool) {
@@ -100,6 +114,7 @@ final class R2Service: R2ServiceProtocol {
         if let c = cursor, !c.isEmpty {
             queryItems.append(URLQueryItem(name: "cursor", value: c))
         }
+        queryItems.append(URLQueryItem(name: "per_page", value: "1000"))
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/r2/buckets/\(bucketName)/objects", queryItems: queryItems)
         let rawData = try await client.performDataRequest(request)
         
@@ -116,12 +131,17 @@ final class R2Service: R2ServiceProtocol {
             return (res.objects ?? [], res.cursor, res.truncated ?? false)
         }
         
-        // Strategy 2: { "result": [R2Object], "success": true }
+        // Strategy 2 (documented shape): { "result": [R2Object], "result_info": { "cursor": "...", "is_truncated": true } }
         struct R2ArrayResult: Codable {
             let result: [R2Object]?
+            let result_info: R2ListInfo?
+            struct R2ListInfo: Codable {
+                let cursor: String?
+                let is_truncated: Bool?
+            }
         }
         if let arrayWrapped = try? JSONDecoder().decode(R2ArrayResult.self, from: rawData), let objects = arrayWrapped.result {
-            return (objects, nil, false)
+            return (objects, arrayWrapped.result_info?.cursor, arrayWrapped.result_info?.is_truncated ?? false)
         }
         
         // Strategy 3: { "objects": [R2Object], "cursor": "...", "truncated": false }

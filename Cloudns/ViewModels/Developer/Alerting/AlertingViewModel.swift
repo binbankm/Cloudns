@@ -35,6 +35,7 @@ final class AlertingViewModel: BaseLoadableViewModel {
             try await alertingService.deleteAlertingPolicy(accountId: accountId, policyId: id)
             await fetchData()
         } catch {
+            reportActionError(error)
         }
     }
 }

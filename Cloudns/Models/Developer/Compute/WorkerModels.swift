@@ -60,12 +60,25 @@ public struct WorkerScriptContentResult: Equatable, Sendable {
     public let modules: [WorkerModuleItem]
     public let mainModuleName: String?
     public let isMultiModule: Bool
+    /// `true` when the script uses the legacy service-worker syntax (uploaded via `body_part`).
+    public let isServiceWorker: Bool
+    /// `true` when the script contains non-text parts (e.g. WebAssembly) that cannot be safely
+    /// round-tripped through the text editor. Saving from the app is blocked in that case.
+    public let hasBinaryModules: Bool
     
-    public init(rawCode: String, modules: [WorkerModuleItem] = [], mainModuleName: String? = nil) {
+    public init(
+        rawCode: String,
+        modules: [WorkerModuleItem] = [],
+        mainModuleName: String? = nil,
+        isServiceWorker: Bool = false,
+        hasBinaryModules: Bool = false
+    ) {
         self.rawCode = rawCode
         self.modules = modules
         self.mainModuleName = mainModuleName
         self.isMultiModule = modules.count > 1
+        self.isServiceWorker = isServiceWorker
+        self.hasBinaryModules = hasBinaryModules
     }
 }
 
@@ -347,6 +360,8 @@ public struct WorkerDeployment: Codable, Identifiable, Equatable, Sendable {
     public let annotations: WorkerDeploymentAnnotations?
     public let compatibilityDate: String?
     public let usageModel: String?
+    /// Versions (and their traffic split) that make up this deployment.
+    public let versions: [WorkerDeploymentVersion]?
     
     enum CodingKeys: String, CodingKey {
         case id_field = "id"
@@ -360,6 +375,12 @@ public struct WorkerDeployment: Codable, Identifiable, Equatable, Sendable {
         case annotations
         case compatibilityDate = "compatibility_date"
         case usageModel = "usage_model"
+        case versions
+    }
+    
+    /// The version receiving the largest share of traffic in this deployment; used as the rollback target.
+    public var primaryVersionId: String? {
+        versions?.max(by: { ($0.percentage ?? 0) < ($1.percentage ?? 0) })?.versionId
     }
     
     public init(
@@ -381,6 +402,7 @@ public struct WorkerDeployment: Codable, Identifiable, Equatable, Sendable {
         self.annotations = annotations
         self.compatibilityDate = "2024-01-01"
         self.usageModel = "bundled"
+        self.versions = nil
     }
     
     public var displaySource: String {
@@ -409,6 +431,21 @@ public struct WorkerDeploymentAnnotations: Codable, Equatable, Sendable {
     public init(message: String? = nil, triggeredBy: String? = nil) {
         self.message = message
         self.triggeredBy = triggeredBy
+    }
+}
+
+public struct WorkerDeploymentVersion: Codable, Equatable, Sendable {
+    public let versionId: String?
+    public let percentage: Double?
+    
+    enum CodingKeys: String, CodingKey {
+        case versionId = "version_id"
+        case percentage
+    }
+    
+    public init(versionId: String?, percentage: Double?) {
+        self.versionId = versionId
+        self.percentage = percentage
     }
 }
 

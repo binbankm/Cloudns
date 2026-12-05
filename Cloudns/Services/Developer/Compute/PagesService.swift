@@ -31,9 +31,9 @@ final class PagesService: PagesServiceProtocol {
     }
     
     func listPagesProjects(accountId: String) async throws -> [PagesProject] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects")
-        let (projects, _): ([PagesProject]?, ResultInfo?) = try await client.performRequest(request)
-        return projects ?? []
+        // The API returns at most 10 projects per page; fetch every page.
+        let projects: [PagesProject] = try await PaginatedFetch.allPages(path: "accounts/\(accountId)/pages/projects", perPage: 10)
+        return projects
     }
     
     func createPagesProject(accountId: String, name: String, productionBranch: String = "main") async throws -> PagesProject {
@@ -85,9 +85,14 @@ final class PagesService: PagesServiceProtocol {
     }
     
     func getPagesDeployments(accountId: String, projectName: String) async throws -> [PagesDeployment] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)/deployments")
-        let (deps, _): ([PagesDeployment]?, ResultInfo?) = try await client.performRequest(request)
-        return deps ?? []
+        // Newest first; follow pagination for the most recent 100 deployments
+        // (older history can be thousands of entries and is not needed on a phone).
+        let deps: [PagesDeployment] = try await PaginatedFetch.allPages(
+            path: "accounts/\(accountId)/pages/projects/\(projectName)/deployments",
+            perPage: 25,
+            maxPages: 4
+        )
+        return deps
     }
     
     func getPagesDomains(accountId: String, projectName: String) async throws -> [PagesDomain] {

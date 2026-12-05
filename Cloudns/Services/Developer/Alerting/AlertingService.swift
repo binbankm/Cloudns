@@ -17,8 +17,10 @@ final class AlertingService: AlertingServiceProtocol {
     
     func listAvailableAlertTypes(accountId: String) async throws -> [AlertingAvailableType] {
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/alerting/v3/available_alerts")
-        let (types, _): ([AlertingAvailableType]?, ResultInfo?) = try await client.performRequest(request)
-        return types ?? []
+        // `result` is an object grouped by product, e.g. {"Origin Monitoring": [ {...}, ... ], ...}
+        let (groups, _): ([String: [AlertingAvailableType]]?, ResultInfo?) = try await client.performRequest(request)
+        guard let groups else { return [] }
+        return groups.keys.sorted().flatMap { groups[$0] ?? [] }
     }
     
     func listAlertingWebhooks(accountId: String) async throws -> [AlertingWebhookDestination] {

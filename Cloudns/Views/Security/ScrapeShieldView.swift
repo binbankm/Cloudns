@@ -83,7 +83,7 @@ struct ScrapeShieldView: View {
                         HapticManager.selection()
                         viewModel.serverSideExcludesEnabled = val
                         Task {
-                            await viewModel.updateSetting(zoneId: zoneId, settingId: "server_side_excludes", value: val ? "on" : "off")
+                            await viewModel.updateSetting(zoneId: zoneId, settingId: "server_side_exclude", value: val ? "on" : "off")
                             ToastManager.shared.showSuccess("Server-Side Excludes Updated", icon: "server.rack")
                         }
                     }
