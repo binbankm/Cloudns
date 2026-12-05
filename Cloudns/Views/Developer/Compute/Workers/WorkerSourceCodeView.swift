@@ -13,6 +13,9 @@ struct WorkerSourceCodeView: View {
     @State private var currentCode: String = ""
     @State private var isSaving = false
     @State private var errorMessage: String?
+    /// Unsaved edits keyed by module name, so switching tabs does not lose changes.
+    @State private var editedCodes: [String: String] = [:]
+    @State private var showingDeployConfirmation = false
     
     init(
         parentViewModel: WorkerDetailViewModel,
@@ -37,8 +40,9 @@ struct WorkerSourceCodeView: View {
                     HStack(spacing: 8) {
                         ForEach(modules) { module in
                             Button {
+                                stashCurrentEdit()
                                 selectedModule = module
-                                currentCode = module.code
+                                currentCode = editedCodes[module.name] ?? module.code
                                 HapticManager.selection()
                             } label: {
                                 HStack(spacing: 4) {
@@ -83,22 +87,11 @@ struct WorkerSourceCodeView: View {
                     .accessibilityLabel("Copy Code")
                     
                     Button {
-                        Task {
-                            isSaving = true
-                            errorMessage = nil
-                            do {
-                                try await parentViewModel.deployScript(
-                                    code: currentCode,
-                                    isModule: !modules.isEmpty
-                                )
-                                ToastManager.shared.showSuccess("Script Deployed", icon: "arrow.up.circle.fill")
-                                HapticManager.notification(.success)
-                            } catch {
-                                errorMessage = error.localizedDescription
-                                ToastManager.shared.showError("Deploy Failed")
-                                HapticManager.notification(.error)
-                            }
-                            isSaving = false
+                        stashCurrentEdit()
+                        if pendingEdits.isEmpty {
+                            ToastManager.shared.show("No Changes to Deploy")
+                        } else {
+                            showingDeployConfirmation = true
                         }
                     } label: {
                         if isSaving {
@@ -110,9 +103,70 @@ struct WorkerSourceCodeView: View {
                                 .foregroundStyle(Color.accentColor)
                         }
                     }
-                    .disabled(isSaving)
+                    .disabled(isSaving || !parentViewModel.canSaveScript)
                 }
             }
+        }
+        .safeAreaInset(edge: .bottom) {
+            if let message = saveBlockedMessage ?? errorMessage {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(errorMessage != nil && saveBlockedMessage == nil ? Color.red : Color.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color(uiColor: .secondarySystemBackground))
+            }
+        }
+        .alert("Deploy to Production?", isPresented: $showingDeployConfirmation) {
+            Button("Deploy", role: .destructive) {
+                deploy()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The edited code of \(pendingEdits.keys.sorted().joined(separator: ", ")) will go live on '\(scriptName)' immediately. Bindings and compatibility settings are kept.")
+        }
+    }
+    
+    // MARK: - Helpers
+    
+    /// Modules whose code differs from what was loaded from Cloudflare.
+    private var pendingEdits: [String: String] {
+        editedCodes.filter { name, code in
+            modules.first(where: { $0.name == name })?.code != code
+        }
+    }
+    
+    private var saveBlockedMessage: String? {
+        guard let result = parentViewModel.scriptResult else { return nil }
+        if result.hasBinaryModules {
+            return String(localized: "This Worker contains binary modules (e.g. WebAssembly) and cannot be saved from the app. Please deploy it with Wrangler.")
+        }
+        return nil
+    }
+    
+    private func stashCurrentEdit() {
+        let name = selectedModule?.name ?? parentViewModel.scriptResult?.mainModuleName
+        guard let name else { return }
+        editedCodes[name] = currentCode
+    }
+    
+    private func deploy() {
+        let edits = pendingEdits
+        Task {
+            isSaving = true
+            errorMessage = nil
+            do {
+                try await parentViewModel.deployScript(editedModules: edits)
+                editedCodes.removeAll()
+                ToastManager.shared.showSuccess("Script Deployed", icon: "arrow.up.circle.fill")
+                HapticManager.notification(.success)
+            } catch {
+                errorMessage = error.localizedDescription
+                ToastManager.shared.showError("Deploy Failed")
+                HapticManager.notification(.error)
+            }
+            isSaving = false
         }
     }
 }

@@ -36,9 +36,13 @@ final class WorkerDeploymentsViewModel: BaseLoadableViewModel {
     }
     
     func rollback(deployment: WorkerDeployment) async -> Bool {
+        guard let versionId = deployment.primaryVersionId else {
+            errorMessage = String(localized: "This deployment has no version information and cannot be rolled back.")
+            return false
+        }
         isRollingBack = true
         do {
-            try await workerService.rollbackWorkerDeployment(accountId: accountId, scriptName: scriptName, deploymentId: deployment.id)
+            try await workerService.rollbackWorkerDeployment(accountId: accountId, scriptName: scriptName, versionId: versionId)
             await fetchDeployments()
             isRollingBack = false
             return true
