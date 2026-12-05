@@ -85,7 +85,18 @@ public final class DeepLinkRouter: ObservableObject {
                 currentTab.wrappedValue = .developer
             }
         } else if host == "developer" {
-            currentTab.wrappedValue = .developer
+            // Widgets link to cloudns://developer/workers/<id> and cloudns://developer/pages/<id>
+            let section = pathComponents.first?.lowercased() ?? ""
+            let sectionId = pathComponents.count > 1 ? pathComponents[1] : nil
+            if let id = sectionId, !id.isEmpty, !id.hasPrefix("placeholder") {
+                switch section {
+                case "workers", "worker": newDestination = .worker(id: id)
+                case "pages", "page": newDestination = .pages(id: id)
+                default: currentTab.wrappedValue = .developer
+                }
+            } else {
+                currentTab.wrappedValue = .developer
+            }
         } else if host == "status" {
             newDestination = .status
         } else if host == "dig" {

@@ -51,6 +51,10 @@ final class AuthenticatedRequestFactory: Sendable {
         guard var components = URLComponents(string: fullURLString) else {
             throw APIError.invalidURL
         }
+        // Never attach the Global API Key to a host other than the Cloudflare API.
+        guard components.scheme?.lowercased() == "https", components.host?.lowercased() == "api.cloudflare.com" else {
+            throw APIError.invalidURL
+        }
         
         if let queryItems = queryItems, !queryItems.isEmpty {
             components.queryItems = queryItems

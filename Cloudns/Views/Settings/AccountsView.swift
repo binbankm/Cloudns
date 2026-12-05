@@ -98,7 +98,7 @@ struct AccountsView: View {
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                         
-                        Text("All API keys and tokens are securely stored in the iOS Keychain with hardware-level Secure Enclave encryption.")
+                        Text("All API keys are stored in the iOS Keychain and are only available on this device after it has been unlocked.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -173,9 +173,9 @@ struct AccountsView: View {
                         .foregroundStyle(.green)
                         .clipShape(Capsule())
                     
-                    let key = accountManager.getAPIKey(for: email) ?? ""
-                    let isToken = key.count > 37 || key.contains("_")
-                    Text(isToken ? LocalizedStringKey("API Token") : LocalizedStringKey("Global Key"))
+                    // The app signs in with a Global API Key only (X-Auth-Email + X-Auth-Key),
+                    // so the badge no longer guesses the credential type from the key's length.
+                    Text("Global Key")
                         .font(.caption2.weight(.medium))
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
@@ -207,9 +207,7 @@ struct AccountsView: View {
                     .foregroundStyle(.primary)
                     .lineLimit(1)
                 
-                let key = accountManager.getAPIKey(for: email) ?? ""
-                let isToken = key.count > 37 || key.contains("_")
-                Text(isToken ? LocalizedStringKey("Scoped API Token") : LocalizedStringKey("Global API Key"))
+                Text("Global API Key")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
             }
