@@ -68,6 +68,7 @@ final class WorkersViewModel: BaseLoadableViewModel {
             NotificationCenter.default.post(name: .developerResourceMutated, object: nil)
             await fetchData()
         } catch {
+            reportActionError(error)
         }
     }
 
@@ -87,6 +88,7 @@ final class WorkersViewModel: BaseLoadableViewModel {
             NotificationCenter.default.post(name: .developerResourceMutated, object: nil)
             await fetchData()
         } catch {
+            reportActionError(error)
         }
     }
 }

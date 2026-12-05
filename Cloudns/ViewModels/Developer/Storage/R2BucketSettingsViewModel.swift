@@ -51,6 +51,7 @@ final class R2BucketSettingsViewModel: BaseLoadableViewModel {
             HapticManager.impact(.medium)
             await fetchSettings()
         } catch {
+            reportActionError(error)
         }
     }
     
@@ -80,6 +81,7 @@ final class R2BucketSettingsViewModel: BaseLoadableViewModel {
             HapticManager.impact(.medium)
             await fetchSettings()
         } catch {
+            reportActionError(error)
         }
     }
 }

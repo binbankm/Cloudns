@@ -81,14 +81,18 @@ final class EmailRoutingViewModel: BaseLoadableViewModel {
         }
     }
     
-    func deleteDestination(addressId: String) async {
-        guard let accId = accountId, !accId.isEmpty else { return }
+    @discardableResult
+    func deleteDestination(addressId: String) async -> Bool {
+        guard let accId = accountId, !accId.isEmpty else { return false }
         do {
             try await emailService.deleteDestinationAddress(accountId: accId, addressId: addressId)
             destinations.removeAll { $0.id == addressId }
             HapticManager.notification(.success)
+            return true
         } catch {
-            self.errorMessage = error.localizedDescription
+            HapticManager.notification(.error)
+            reportActionError(error)
+            return false
         }
     }
     
@@ -115,13 +119,16 @@ final class EmailRoutingViewModel: BaseLoadableViewModel {
         }
     }
     
-    func deleteRule(ruleId: String) async {
+    @discardableResult
+    func deleteRule(ruleId: String) async -> Bool {
         do {
             try await emailService.deleteEmailRoutingRule(zoneId: zoneId, ruleId: ruleId)
             rules.removeAll { $0.id == ruleId }
             HapticManager.notification(.success)
+            return true
         } catch {
-            self.errorMessage = error.localizedDescription
+            reportActionError(error)
+            return false
         }
     }
     

@@ -42,6 +42,7 @@ final class QueuesViewModel: BaseLoadableViewModel {
             try await queueService.deleteQueue(accountId: accountId, queueId: queueId)
             await fetchQueues()
         } catch {
+            reportActionError(error)
         }
     }
     
@@ -49,6 +50,7 @@ final class QueuesViewModel: BaseLoadableViewModel {
         do {
             try await queueService.purgeQueue(accountId: accountId, queueId: queueId)
         } catch {
+            reportActionError(error)
         }
     }
 }

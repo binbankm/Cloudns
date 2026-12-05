@@ -100,6 +100,7 @@ final class LoadBalancerViewModel: BaseLoadableViewModel {
             try await lbService.deleteLBPool(accountId: accountId, poolId: poolId)
             await fetchData()
         } catch {
+            reportActionError(error)
         }
     }
     
@@ -125,6 +126,7 @@ final class LoadBalancerViewModel: BaseLoadableViewModel {
             try await lbService.deleteLBMonitor(accountId: accountId, monitorId: monitorId)
             await fetchData()
         } catch {
+            reportActionError(error)
         }
     }
 }

@@ -100,6 +100,7 @@ class EdgeCertificatesViewModel: BaseLoadableViewModel {
             }
             await fetchCertificates(zoneId: zoneId)
         } catch {
+            reportActionError(error)
         }
     }
 }

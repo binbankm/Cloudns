@@ -12,6 +12,8 @@ struct EmailRoutingView: View {
     @State private var showingAddDestinationSheet = false
     @State private var ruleToDelete: EmailRoutingRule?
     @State private var showingDeleteAlert = false
+    @State private var destinationToDelete: EmailDestinationAddress?
+    @State private var showingDeleteDestinationAlert = false
     
     init(zoneId: String, zoneName: String = "") {
         self.zoneId = zoneId
@@ -201,10 +203,8 @@ struct EmailRoutingView: View {
                             
                             Button(role: .destructive) {
                                 HapticManager.impact(.medium)
-                                Task {
-                                    await viewModel.deleteDestination(addressId: dest.id)
-                                    ToastManager.shared.showSuccess("Destination Deleted", icon: "trash.fill")
-                                }
+                                destinationToDelete = dest
+                                showingDeleteDestinationAlert = true
                             } label: {
                                 Label("Delete Destination", systemImage: "trash")
                             }
@@ -212,10 +212,8 @@ struct EmailRoutingView: View {
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                             Button(role: .destructive) {
                                 HapticManager.impact(.medium)
-                                Task {
-                                    await viewModel.deleteDestination(addressId: dest.id)
-                                    ToastManager.shared.showSuccess("Destination Deleted", icon: "trash.fill")
-                                }
+                                destinationToDelete = dest
+                                showingDeleteDestinationAlert = true
                             } label: {
                                 Label("Delete", systemImage: "trash")
                             }
@@ -268,15 +266,27 @@ struct EmailRoutingView: View {
             let ruleName = (rule.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { s in s.isEmpty ? nil : s } ?? (rule.matchAddress?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { s in s.isEmpty ? nil : s } ?? String(localized: "Rule")
             Button("Delete '\(ruleName)'", role: .destructive) {
                 Task {
-                    await viewModel.deleteRule(ruleId: rule.id)
-                    ToastManager.shared.showSuccess("Email Rule Deleted", icon: "trash.fill")
-                    HapticManager.notification(.success)
+                    if await viewModel.deleteRule(ruleId: rule.id) {
+                        ToastManager.shared.showSuccess("Email Rule Deleted", icon: "trash.fill")
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
         } message: { rule in
             let ruleName = (rule.name?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { s in s.isEmpty ? nil : s } ?? (rule.matchAddress?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { s in s.isEmpty ? nil : s } ?? String(localized: "Rule")
             Text("Are you sure you want to delete email rule '\(ruleName)'?")
+        }
+        .confirmationDialog("Delete Destination", isPresented: $showingDeleteDestinationAlert, titleVisibility: .visible, presenting: destinationToDelete) { dest in
+            Button("Delete '\(dest.email)'", role: .destructive) {
+                Task {
+                    if await viewModel.deleteDestination(addressId: dest.id) {
+                        ToastManager.shared.showSuccess("Destination Deleted", icon: "trash.fill")
+                    }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { dest in
+            Text("Rules that forward to '\(dest.email)' will stop delivering mail. Are you sure you want to delete this destination?")
         }
         .task {
             if !viewModel.hasFetchedData {

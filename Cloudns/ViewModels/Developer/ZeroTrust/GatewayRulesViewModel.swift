@@ -78,6 +78,8 @@ final class GatewayRulesViewModel: BaseLoadableViewModel {
             try await gatewayService.deleteGatewayRule(accountId: targetId, ruleId: id)
             await fetchRules()
         } catch {
+            reportActionError(error)
+            await fetchRules()
         }
     }
 }
