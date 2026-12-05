@@ -17,7 +17,6 @@ final class SnippetService: SnippetServiceProtocol {
     
     private let client = HTTPNetworkClient.shared
     private let factory = AuthenticatedRequestFactory.shared
-    private let wafRulesService = WAFRulesService.shared
     
     private init() {}
     
@@ -27,9 +26,45 @@ final class SnippetService: SnippetServiceProtocol {
         return snips ?? []
     }
     
+    /// Placeholder "ruleset id" returned to the UI; snippet rules live in their own endpoint.
+    static let snippetRulesId = "snippet_rules"
+    
     func getSnippetRuleset(zoneId: String) async throws -> (rulesetId: String?, rules: [WAFRule]) {
-        let rs = try? await wafRulesService.fetchRulesetByPhase(zoneId: zoneId, phase: "http_request_snippet")
-        return (rs?.id, rs?.rules ?? [])
+        let rules = try await fetchSnippetRules(zoneId: zoneId)
+        let mapped = rules.map { rule in
+            WAFRule(
+                id: rule.stableId,
+                action: "run_snippet",
+                expression: rule.expression,
+                description: rule.description,
+                enabled: rule.enabled ?? true,
+                ratelimit: nil,
+                action_parameters: ActionParameters(snippet_name: rule.snippetName)
+            )
+        }
+        return (Self.snippetRulesId, mapped)
+    }
+    
+    /// `GET /zones/{zone_id}/snippets/snippet_rules`
+    func fetchSnippetRules(zoneId: String) async throws -> [SnippetRule] {
+        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/snippets/snippet_rules")
+        let (rules, _): ([SnippetRule]?, ResultInfo?) = try await client.performRequest(request)
+        return rules ?? []
+    }
+    
+    /// `PUT /zones/{zone_id}/snippets/snippet_rules` replaces the whole list; an empty list uses `DELETE`.
+    private func replaceSnippetRules(zoneId: String, rules: [SnippetRule]) async throws {
+        if rules.isEmpty {
+            let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/snippets/snippet_rules", method: "DELETE")
+            let (_, _): ([SnippetRule]?, ResultInfo?) = try await client.performRequest(request)
+            return
+        }
+        let payload = SnippetRulesInput(rules: rules.map {
+            SnippetRuleInput(snippet_name: $0.snippetName, expression: $0.expression, description: $0.description ?? "", enabled: $0.enabled ?? true)
+        })
+        let data = try JSONEncoder().encode(payload)
+        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/snippets/snippet_rules", method: "PUT", body: data)
+        let (_, _): ([SnippetRule]?, ResultInfo?) = try await client.performRequest(request)
     }
     
     func deleteSnippet(zoneId: String, snippetName: String) async throws {
@@ -39,7 +74,13 @@ final class SnippetService: SnippetServiceProtocol {
     }
     
     func deleteSnippetRule(zoneId: String, rulesetId: String, ruleId: String) async throws {
-        try await wafRulesService.deleteWAFRule(zoneId: zoneId, rulesetId: rulesetId, ruleId: ruleId)
+        // Re-read the current list (a failed read throws, so existing rules are never wiped by accident).
+        let current = try await fetchSnippetRules(zoneId: zoneId)
+        let remaining = current.filter { $0.stableId != ruleId }
+        guard remaining.count < current.count else {
+            throw APIError.cloudflareError(String(localized: "The rule no longer exists. Please refresh and try again."))
+        }
+        try await replaceSnippetRules(zoneId: zoneId, rules: remaining)
     }
     
     func getSnippetContent(zoneId: String, name: String) async throws -> String {
@@ -49,13 +90,14 @@ final class SnippetService: SnippetServiceProtocol {
     }
     
     func putSnippet(zoneId: String, name: String, code: String) async throws {
+        // multipart requires both `metadata` ({"main_module": <file>}) and `files`; the names must match.
         let boundary = "Boundary-\(UUID().uuidString)"
-        var body = Data()
-        body.append(Data("--\(boundary)\r\n".utf8))
-        body.append(Data("Content-Disposition: form-data; name=\"files\"; filename=\"\(name).js\"\r\n".utf8))
-        body.append(Data("Content-Type: application/javascript\r\n\r\n".utf8))
-        body.append(Data(code.utf8))
-        body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+        let fileName = "\(name).js"
+        let metadata = try JSONSerialization.data(withJSONObject: ["main_module": fileName])
+        let body = MultipartFormData.encode(parts: [
+            MultipartPart(name: "metadata", filename: nil, contentType: "application/json", data: metadata),
+            MultipartPart(name: "files", filename: fileName, contentType: "application/javascript+module", data: Data(code.utf8))
+        ], boundary: boundary)
         
         let request = try factory.createAuthenticatedRequest(
             path: "zones/\(zoneId)/snippets/\(name)",
@@ -68,30 +110,15 @@ final class SnippetService: SnippetServiceProtocol {
     }
     
     func bindSnippetRule(zoneId: String, snippetName: String, expression: String, description: String?) async throws {
-        let rs = try? await wafRulesService.fetchRulesetByPhase(zoneId: zoneId, phase: "http_request_snippet")
-        let param = ActionParameters(snippet: ActionParameters.SnippetRef(name: snippetName))
-        if let existing = rs {
-            _ = try await wafRulesService.createWAFRule(
-                zoneId: zoneId,
-                rulesetId: existing.id,
-                action: "run_snippet",
-                expression: expression,
-                description: description ?? "Snippet \(snippetName)",
-                enabled: true,
-                ratelimit: nil,
-                actionParameters: param
-            )
-        } else {
-            _ = try await wafRulesService.createRuleset(
-                zoneId: zoneId,
-                phase: "http_request_snippet",
-                action: "run_snippet",
-                expression: expression,
-                description: description ?? "Snippet \(snippetName)",
-                enabled: true,
-                ratelimit: nil,
-                actionParameters: param
-            )
-        }
+        // PUT replaces the whole list, so append to the rules that currently exist.
+        // If reading fails the error is thrown and nothing is written.
+        var rules = try await fetchSnippetRules(zoneId: zoneId)
+        rules.append(SnippetRule(
+            snippetName: snippetName,
+            expression: expression,
+            description: description ?? "Snippet \(snippetName)",
+            enabled: true
+        ))
+        try await replaceSnippetRules(zoneId: zoneId, rules: rules)
     }
 }

@@ -34,7 +34,7 @@ final class TurnstileService: TurnstileServiceProtocol {
     func updateTurnstileWidget(accountId: String, sitekey: String, input: TurnstileUpdateInput) async throws -> TurnstileWidget {
         let encoder = JSONEncoder()
         let data = try encoder.encode(input)
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/challenges/widgets/\(sitekey)", method: "PATCH", body: data)
+        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/challenges/widgets/\(sitekey)", method: "PUT", body: data)
         let (widget, _): (TurnstileWidget?, ResultInfo?) = try await client.performRequest(request)
         guard let w = widget else { throw APIError.cloudflareError("Failed to update Turnstile widget") }
         return w
