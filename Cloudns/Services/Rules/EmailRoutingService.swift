@@ -55,15 +55,13 @@ final class EmailRoutingService: EmailRoutingServiceProtocol {
     }
     
     func getEmailRoutingRules(zoneId: String) async throws -> [EmailRoutingRule] {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/email/routing/rules")
-        let (rules, _): ([EmailRoutingRule]?, ResultInfo?) = try await client.performRequest(request)
-        return rules ?? []
+        let rules: [EmailRoutingRule] = try await PaginatedFetch.allPages(path: "zones/\(zoneId)/email/routing/rules", perPage: 50)
+        return rules
     }
     
     func getEmailDestinations(accountId: String) async throws -> [EmailDestinationAddress] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/email/routing/addresses")
-        let (destinations, _): ([EmailDestinationAddress]?, ResultInfo?) = try await client.performRequest(request)
-        return destinations ?? []
+        let destinations: [EmailDestinationAddress] = try await PaginatedFetch.allPages(path: "accounts/\(accountId)/email/routing/addresses", perPage: 50)
+        return destinations
     }
     
     func createDestinationAddress(accountId: String, email: String) async throws -> EmailDestinationAddress {

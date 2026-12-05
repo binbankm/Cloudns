@@ -17,9 +17,8 @@ final class TurnstileService: TurnstileServiceProtocol {
     private init() {}
     
     func getTurnstileWidgets(accountId: String) async throws -> [TurnstileWidget] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/challenges/widgets")
-        let (widgets, _): ([TurnstileWidget]?, ResultInfo?) = try await client.performRequest(request)
-        return widgets ?? []
+        let widgets: [TurnstileWidget] = try await PaginatedFetch.allPages(path: "accounts/\(accountId)/challenges/widgets", perPage: 100)
+        return widgets
     }
     
     func createTurnstileWidget(accountId: String, input: TurnstileCreateInput) async throws -> TurnstileWidget {

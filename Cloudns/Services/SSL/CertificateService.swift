@@ -157,9 +157,8 @@ final class CertificateService: CertificateServiceProtocol {
     // MARK: - Edge Certificates
     
     func getCertificates(zoneId: String) async throws -> [CertificatePack] {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/ssl/certificate_packs")
-        let (certs, _): ([CertificatePack]?, ResultInfo?) = try await client.performRequest(request)
-        return certs ?? []
+        let certs: [CertificatePack] = try await PaginatedFetch.allPages(path: "zones/\(zoneId)/ssl/certificate_packs", perPage: 50)
+        return certs
     }
     
     func getUniversalSSLSetting(zoneId: String) async throws -> Bool {

@@ -50,6 +50,12 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
     
     private var currentPage = 1
     private var totalPages = 1
+    /// Cached records only paint the screen instantly; the network is still queried once.
+    private var hasLoadedFromNetwork = false
+    
+    private var cacheKey: String {
+        SWRCacheStore.accountScopedKey("dns_records_\(zoneId)")
+    }
     var canLoadMore: Bool {
         currentPage < totalPages
     }
@@ -73,6 +79,37 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
                 }
             }
             .store(in: &cancellables)
+        
+        // Search covers every record in the zone: when a query is typed and more pages
+        // exist on the server, load the remaining pages before filtering locally.
+        $searchQuery
+            .dropFirst()
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .removeDuplicates()
+            .debounce(for: .milliseconds(350), scheduler: RunLoop.main)
+            .sink { [weak self] query in
+                guard let self = self, !query.isEmpty, self.canLoadMore else { return }
+                Task { await self.loadAllRemainingPages() }
+            }
+            .store(in: &cancellables)
+    }
+    
+    /// Loads every remaining page (used by search so results are not limited to loaded pages).
+    func loadAllRemainingPages() async {
+        var guardCounter = 0
+        while canLoadMore && guardCounter < 200 && !Task.isCancelled {
+            let pageBefore = currentPage
+            await fetchRecords()
+            guardCounter += 1
+            if errorMessage != nil || currentPage == pageBefore { break }
+        }
+    }
+    
+    /// Keeps the on-disk cache in sync after local mutations so a stale list is never shown later.
+    private func persistCache() {
+        let snapshot = records
+        let key = cacheKey
+        Task { await SWRCacheStore.shared.set(snapshot, forKey: key) }
     }
     
     func fetchRecords(isRefresh: Bool = false) async {
@@ -80,7 +117,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
             currentPage = 1
         }
         
-        let scopedKey = SWRCacheStore.accountScopedKey("dns_records_\(zoneId)")
+        let scopedKey = cacheKey
         
         if !hasFetchedData && !isRefresh {
             if let cached = await SWRCacheStore.shared.get(forKey: scopedKey, as: [DNSRecord].self), !cached.isEmpty {
@@ -91,7 +128,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
         }
         
         guard !isLoading else { return }
-        if !isRefresh && !canLoadMore && !records.isEmpty { return }
+        if !isRefresh && hasLoadedFromNetwork && !canLoadMore { return }
         
         await executeLoadingTask(clearError: isRefresh) {
             let (newRecords, resultInfo) = try await self.dnsService.getDNSRecords(
@@ -118,6 +155,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
             } else {
                 self.currentPage += 1
             }
+            self.hasLoadedFromNetwork = true
             self.hasFetchedData = true
         }
     }
@@ -128,6 +166,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
         
         records.removeAll { ids.contains($0.id) }
         totalCount = max(0, totalCount - ids.count)
+        persistCache()
         
         Task {
             do {
@@ -146,6 +185,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
         HapticManager.notification(.warning)
         records.remove(atOffsets: offsets)
         self.totalCount = max(0, self.totalCount - idsToDelete.count)
+        persistCache()
         
         Task {
             do {
@@ -161,6 +201,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
         let newRecord = try await dnsService.createDNSRecord(zoneId: zoneId, payload: payload)
         self.records.insert(newRecord, at: 0)
         self.totalCount += 1
+        persistCache()
     }
     
     func updateRecord(recordId: String, payload: DNSRecordPayload) async throws {
@@ -168,6 +209,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
         if let index = self.records.firstIndex(where: { $0.id == recordId }) {
             self.records[index] = updatedRecord
         }
+        persistCache()
     }
     
     func toggleProxy(for record: DNSRecord) async {
@@ -199,6 +241,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
             if let idx = records.firstIndex(where: { $0.id == record.id }) {
                 records[idx] = updatedRecord
             }
+            persistCache()
             ToastManager.shared.showSuccess(newProxied ? LocalizedStringKey("Proxy Enabled (Orange Cloud ☁️)") : LocalizedStringKey("Proxy Disabled (DNS Only)"), icon: "shield.lefthalf.filled")
         } catch {
             // Rollback on error
@@ -216,6 +259,7 @@ final class DNSRecordsViewModel: BaseLoadableViewModel {
         _ = try await dnsService.deleteDNSRecord(zoneId: zoneId, recordId: recordId)
         self.records.removeAll { $0.id == recordId }
         self.totalCount = max(0, self.totalCount - 1)
+        persistCache()
     }
     
     func exportRecords() async throws -> URL {
