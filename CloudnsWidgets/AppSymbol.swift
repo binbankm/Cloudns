@@ -1,0 +1,36 @@
+import Foundation
+
+/// Widget-extension copy of the app's `AppSymbol` table (the extension is a separate target).
+/// Same names and values as `Cloudns/Core/UI/AppSymbol.swift`; `SymbolTableTests` checks they match.
+public enum AppSymbol {
+    public static let run = "play.fill"
+    public static let search = "magnifyingglass"
+    public static let success = "checkmark.circle.fill"
+    public static let warning = "exclamationmark.triangle.fill"
+    public static let cloud = "cloud.fill"
+    public static let certificateExpiring = "clock.badge.exclamationmark"
+    public static let domain = "globe"
+    public static let dnsRecords = "server.rack"
+    public static let dnssec = "checkmark.shield.fill"
+    public static let network = "network"
+    public static let routing = "arrow.triangle.branch"
+    public static let globeAmericas = "globe.americas.fill"
+    public static let consume = "arrow.down.circle.fill"
+    public static let upDown = "arrow.up.arrow.down"
+    public static let curve = "point.topleft.down.curvedto.point.bottomright.up"
+    public static let shield = "shield.fill"
+    public static let managedRuleset = "shield"
+    public static let certificate = "checkmark.seal.fill"
+    public static let stopwatch = "stopwatch.fill"
+    public static let clock = "clock"
+    public static let trend = "chart.line.uptrend.xyaxis"
+    public static let workers = "bolt.fill"
+    public static let hyperdrive = "bolt.horizontal.fill"
+    public static let fileImage = "doc.text.image.fill"
+    public static let error = "xmark.octagon.fill"
+    public static let paused = "pause.circle.fill"
+    public static let pending = "hourglass"
+    public static let certificateProblem = "lock.trianglebadge.exclamationmark.fill"
+    public static let cloudflareIncident = "exclamationmark.icloud.fill"
+    public static let developmentMode = "hammer.fill"
+}

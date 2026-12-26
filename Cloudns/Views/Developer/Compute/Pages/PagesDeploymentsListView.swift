@@ -1,25 +1,28 @@
 import SwiftUI
 
 // MARK: - PagesDeploymentsListView
+
 // Apple HIG Compliant Cloudflare Pages Deployment Timeline & Pipeline History
 
 struct PagesDeploymentsListView: View {
+    @Environment(\.themeAccent) private var themeAccent
     let accountId: String
     let projectName: String
     @ObservedObject var viewModel: PagesProjectDetailViewModel
-    
+
     @State private var selectedEnvFilter = "all" // "all" | "production" | "preview"
     @State private var searchText = ""
     @State private var selectedDeployment: PagesDeployment?
-    
+
     private var productionDeployments: [PagesDeployment] {
         viewModel.deployments.filter { ($0.environment ?? "").lowercased() == "production" }
     }
-    
+
     private var previewDeployments: [PagesDeployment] {
-        viewModel.deployments.filter { ($0.environment ?? "").lowercased() != "production" }
+        // Unknown environment is not Preview; rows already label it Unknown.
+        viewModel.deployments.filter { ($0.environment ?? "").lowercased() == "preview" }
     }
-    
+
     private var filteredDeployments: [PagesDeployment] {
         var list = viewModel.deployments
         if selectedEnvFilter == "production" {
@@ -27,20 +30,20 @@ struct PagesDeploymentsListView: View {
         } else if selectedEnvFilter == "preview" {
             list = previewDeployments
         }
-        
+
         if searchText.isEmpty {
             return list
         }
         return list.filter { dep in
             (dep.environment ?? "").localizedStandardContains(searchText) ||
-            (dep.latestStage?.status ?? "").localizedStandardContains(searchText) ||
-            (dep.deploymentTrigger?.metadata?.commitMessage ?? "").localizedStandardContains(searchText) ||
-            (dep.deploymentTrigger?.metadata?.branch ?? "").localizedStandardContains(searchText) ||
-            (dep.deploymentTrigger?.metadata?.commitHash ?? "").localizedStandardContains(searchText) ||
-            (dep.id).localizedStandardContains(searchText)
+                (dep.latestStage?.status ?? "").localizedStandardContains(searchText) ||
+                (dep.deploymentTrigger?.metadata?.commitMessage ?? "").localizedStandardContains(searchText) ||
+                (dep.deploymentTrigger?.metadata?.branch ?? "").localizedStandardContains(searchText) ||
+                (dep.deploymentTrigger?.metadata?.commitHash ?? "").localizedStandardContains(searchText) ||
+                (dep.id).localizedStandardContains(searchText)
         }
     }
-    
+
     var body: some View {
         VStack(spacing: 0) {
             // Environment Filter Bar
@@ -56,12 +59,12 @@ struct PagesDeploymentsListView: View {
             .onChange(of: selectedEnvFilter) { _ in
                 HapticManager.selection()
             }
-            
+
             List {
                 if !filteredDeployments.isEmpty {
                     Section(
                         header: Text("Deployments (\(filteredDeployments.count))"),
-                        footer: Text("Tap any deployment to inspect the full build pipeline, stage durations, and console logs.")
+                        footer: FeatureFooter(text: "Tap any deployment to inspect the full build pipeline, stage durations, and console logs.")
                     ) {
                         ForEach(filteredDeployments) { dep in
                             Button {
@@ -74,44 +77,44 @@ struct PagesDeploymentsListView: View {
                             .contextMenu {
                                 if let urlStr = dep.url, let url = URL(string: urlStr) {
                                     Link(destination: url) {
-                                        Label("Open Preview in Safari", systemImage: "safari")
+                                        Label("Open Preview in Safari", systemImage: AppSymbol.openInSafari)
                                     }
-                                    
+
                                     Button {
                                         copyToClipboard(urlStr, toast: "Preview URL Copied")
                                     } label: {
-                                        Label("Copy Preview URL", systemImage: "doc.on.doc")
+                                        Label("Copy Preview URL", systemImage: AppSymbol.copy)
                                     }
                                 }
-                                
+
                                 if let hash = dep.deploymentTrigger?.metadata?.commitHash {
                                     Button {
                                         copyToClipboard(hash, toast: "Commit Hash Copied")
                                     } label: {
-                                        Label("Copy Commit Hash", systemImage: "number")
+                                        Label("Copy Commit Hash", systemImage: AppSymbol.copy)
                                     }
                                 }
-                                
+
                                 Button {
                                     copyToClipboard(dep.id, toast: "Deployment ID Copied")
                                 } label: {
-                                    Label("Copy Deployment ID", systemImage: "doc.on.doc")
+                                    Label("Copy Deployment ID", systemImage: AppSymbol.copy)
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                                 if let urlStr = dep.url, let url = URL(string: urlStr) {
                                     Link(destination: url) {
-                                        Label("Preview", systemImage: "safari")
+                                        Label("Preview", systemImage: AppSymbol.openInSafari)
                                     }
-                                    .tint(.blue)
+                                    .tint(themeAccent)
                                 }
-                                
+
                                 Button {
                                     copyToClipboard(dep.id, toast: "Deployment ID Copied")
                                 } label: {
-                                    Label("Copy ID", systemImage: "doc.on.doc")
+                                    Label("Copy ID", systemImage: AppSymbol.copy)
                                 }
-                                .tint(.gray)
+                                .tint(themeAccent)
                             }
                         }
                     }
@@ -123,10 +126,11 @@ struct PagesDeploymentsListView: View {
                 loadingMessage: "Loading Deployments…",
                 isEmpty: viewModel.hasFetchedData && viewModel.deployments.isEmpty,
                 emptyTitle: "No Deployments",
-                emptySystemImage: "clock.arrow.circlepath",
+                emptySystemImage: AppSymbol.history,
                 emptyDescription: "No deployment history found for Pages project '\(projectName)'.",
-                isSearchEmpty: viewModel.hasFetchedData && filteredDeployments.isEmpty && !searchText.isEmpty,
-                searchQuery: searchText,
+                isSearchEmpty: viewModel.hasFetchedData && filteredDeployments.isEmpty
+                    && (!searchText.isEmpty || selectedEnvFilter != "all"),
+                searchQuery: searchText.isEmpty ? String(localized: "Preview") : searchText,
                 errorMessage: (viewModel.hasFetchedData && viewModel.deployments.isEmpty) ? viewModel.errorMessage.map { LocalizedStringKey($0) } : nil,
                 retryAction: { Task { await viewModel.fetchProjectDetails() } }
             )
@@ -154,105 +158,80 @@ struct PagesDeploymentsListView: View {
             }
         }
     }
-    
+
     // MARK: - Deployment Row View
-    
+
     @ViewBuilder
     private func deploymentRow(_ dep: PagesDeployment) -> some View {
-        let isProd = (dep.environment ?? "").lowercased() == "production"
-        let status = (dep.latestStage?.status ?? "success").lowercased()
+        let environment = dep.environment?.lowercased()
+        let isProd = environment == "production"
+        // No stage status returned: unknown, never guessed as success.
+        let status = dep.latestStage?.status?.lowercased()
         let isSuccess = status == "success"
         let isFailure = status == "failure" || status == "error"
-        
-        VStack(alignment: .leading, spacing: 8) {
-            // Header: Status + Environment Badge + Branch + Commit Hash
-            HStack(alignment: .center, spacing: 8) {
-                // Status Indicator Badge
-                HStack(spacing: 4) {
-                    Image(systemName: isSuccess ? "checkmark.circle.fill" : (isFailure ? "xmark.circle.fill" : "arrow.triangle.2.circlepath"))
-                        .font(.caption2)
-                        .foregroundStyle(isSuccess ? .green : (isFailure ? .red : .orange))
-                    
-                    Text(isSuccess ? LocalizedStringKey("Success") : (isFailure ? LocalizedStringKey("Failed") : LocalizedStringKey(status.capitalized)))
-                        .font(.caption2.weight(.bold))
-                }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2.5)
-                .background(isSuccess ? Color.green.opacity(0.12) : (isFailure ? Color.red.opacity(0.12) : Color.orange.opacity(0.12)))
-                .foregroundStyle(isSuccess ? .green : (isFailure ? .red : .orange))
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                
-                // Environment Badge
-                Text(isProd ? LocalizedStringKey("Production") : LocalizedStringKey("Preview"))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(isProd ? .blue : .purple)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill((isProd ? Color.blue : Color.purple).opacity(0.12)))
-                
-                Spacer()
-                
-                // Git Branch
-                if let branch = dep.deploymentTrigger?.metadata?.branch, !branch.isEmpty {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.caption2)
-                        Text(branch)
-                            .font(.caption2.monospaced())
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 8) {
+                IconListRow(
+                    title: deploymentTitle(dep),
+                    systemImage: AppSymbol.history,
+                    tone: isSuccess ? .success : (isFailure ? .error : (status == nil ? .inactive : .warning))
+                ) {
+                    if let status {
+                        CapsuleBadge(
+                            text: Text(
+                                isSuccess
+                                    ? LocalizedStringKey("Success")
+                                    : (isFailure
+                                        ? LocalizedStringKey("Failed")
+                                        : LocalizedStringKey(
+                                            APIValueLabel.key(for: status) ?? APIValueLabel.fallback(status)
+                                        ))
+                            ),
+                            tone: isSuccess ? .success : (isFailure ? .error : .warning),
+                            systemImage: isSuccess ? AppSymbol.success : (isFailure ? AppSymbol.error : AppSymbol.sync)
+                        )
+                    } else {
+                        Text("Unknown").capsuleBadge(.neutral)
                     }
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2.5)
-                    .background(Color(.secondarySystemFill))
-                    .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                    if environment == nil {
+                        Text("Unknown").capsuleBadge(.neutral)
+                    } else {
+                        Text(isProd ? LocalizedStringKey("Production") : LocalizedStringKey("Preview"))
+                            .capsuleBadge(isProd ? .accent : .neutral)
+                    }
                 }
-                
-                // Commit Hash
-                if let hash = dep.deploymentTrigger?.metadata?.commitHash, !hash.isEmpty {
-                    Text(String(hash.prefix(7)))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2.5)
-                        .background(Color(.secondarySystemFill))
-                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                }
-                
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
+                RowChevron()
             }
-            
-            // Commit Message
-            if let msg = dep.deploymentTrigger?.metadata?.commitMessage, !msg.isEmpty {
-                Text(msg)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-            } else {
-                Text("Direct Deployment via Cloudflare Pages")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            
-            // Footer: Timestamp + Preview URL indicator
+
+            // Footer: Timestamp + Branch + Commit Hash + Preview URL indicator
             HStack(spacing: 8) {
                 if let created = dep.createdOn, let date = DateFormatters.parseISO8601(created) {
                     HStack(spacing: 4) {
-                        Image(systemName: "clock")
+                        Image(systemName: AppSymbol.clock)
                             .font(.caption2)
-                        Text(date.relativeFormatted())
+                        Text(verbatim: date.relativeFormatted())
                             .font(.caption)
                     }
                     .foregroundStyle(.secondary)
                 }
-                
+
+                if let branch = dep.deploymentTrigger?.metadata?.branch, !branch.isEmpty {
+                    CapsuleBadge(verbatim: branch, tone: .neutral, systemImage: AppSymbol.routing)
+                }
+
+                if let hash = dep.deploymentTrigger?.metadata?.commitHash, !hash.isEmpty {
+                    Text(verbatim: String(hash.prefix(7)))
+                        .monospacedDigit()
+                        .capsuleBadge(.neutral)
+                }
+
                 Spacer()
-                
+
                 if let urlStr = dep.url, !urlStr.isEmpty {
                     HStack(spacing: 4) {
-                        Image(systemName: "globe")
+                        Image(systemName: AppSymbol.domain)
                             .font(.caption2)
                         Text(verbatim: urlStr.replacingOccurrences(of: "https://", with: ""))
                             .font(.caption2.monospaced())
@@ -261,8 +240,16 @@ struct PagesDeploymentsListView: View {
                     .foregroundStyle(.secondary)
                 }
             }
+            .padding(.leading, IconSpec.listRow.columnWidth + LayoutSpacing.iconText)
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
+    }
+
+    private func deploymentTitle(_ dep: PagesDeployment) -> Text {
+        if let msg = dep.deploymentTrigger?.metadata?.commitMessage, !msg.isEmpty {
+            return Text(verbatim: msg)
+        }
+        return Text("Direct Deployment via Cloudflare Pages")
     }
 }

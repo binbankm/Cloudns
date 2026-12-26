@@ -1,39 +1,58 @@
+import Combine
 import Foundation
 import SwiftUI
-import Combine
 
 @MainActor
 final class PagesProjectDetailViewModel: BaseLoadableViewModel {
     let accountId: String
-    let project: PagesProject
+    @Published private(set) var project: PagesProject
     private let pagesService: PagesServiceProtocol
-    
+
     @Published var deployments: [PagesDeployment] = []
     @Published var domains: [PagesDomain] = []
-    
+    @Published var domainsError: String?
+
     init(accountId: String, project: PagesProject, pagesService: PagesServiceProtocol = PagesService.shared) {
         self.accountId = accountId
         self.project = project
         self.pagesService = pagesService
         super.init()
     }
-    
+
     func fetchProjectDetails() async {
         await executeLoadingTask {
+            async let fetchProject = (try? await self.pagesService.getPagesProject(accountId: self.accountId, projectName: self.project.name))
             async let fetchDeps = self.pagesService.getPagesDeployments(accountId: self.accountId, projectName: self.project.name)
-            async let fetchDoms = (try? await self.pagesService.getPagesDomains(accountId: self.accountId, projectName: self.project.name)) ?? []
-            
-            let (deps, doms) = await (try fetchDeps, fetchDoms)
+            async let fetchDoms = self.fetchDomainsResult()
+
+            let (freshProject, deps, doms) = await (fetchProject, try fetchDeps, fetchDoms)
+            if let freshProject { self.project = freshProject }
             self.deployments = deps
-            self.domains = doms
+            switch doms {
+            case .success(let loaded):
+                self.domains = loaded
+                self.domainsError = nil
+            case .failure(let error):
+                self.domainsError = error.localizedDescription
+            }
         }
     }
-    
+
+    private func fetchDomainsResult() async -> Result<[PagesDomain], Error> {
+        do {
+            return .success(try await pagesService.getPagesDomains(
+                accountId: accountId, projectName: project.name
+            ))
+        } catch {
+            return .failure(error)
+        }
+    }
+
     func addDomain(name: String) async throws {
         try await pagesService.addPagesDomain(accountId: accountId, projectName: project.name, domain: name)
         await fetchProjectDetails()
     }
-    
+
     func deleteDomain(name: String) async throws {
         try await pagesService.deletePagesDomain(accountId: accountId, projectName: project.name, domain: name)
         await fetchProjectDetails()

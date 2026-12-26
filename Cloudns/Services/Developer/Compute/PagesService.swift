@@ -2,6 +2,7 @@ import Foundation
 
 protocol PagesServiceProtocol: Sendable {
     func getPagesProjects(accountId: String) async throws -> [PagesProject]
+    func getPagesProject(accountId: String, projectName: String) async throws -> PagesProject
     func listPagesProjects(accountId: String) async throws -> [PagesProject]
     func createPagesProject(accountId: String, name: String, productionBranch: String) async throws -> PagesProject
     func deletePagesProject(accountId: String, projectName: String) async throws
@@ -20,22 +21,33 @@ protocol PagesServiceProtocol: Sendable {
 
 final class PagesService: PagesServiceProtocol {
     static let shared = PagesService()
-    
+
     private let client = HTTPNetworkClient.shared
     private let factory = AuthenticatedRequestFactory.shared
-    
+
     private init() {}
-    
+
     func getPagesProjects(accountId: String) async throws -> [PagesProject] {
         try await listPagesProjects(accountId: accountId)
     }
-    
-    func listPagesProjects(accountId: String) async throws -> [PagesProject] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects")
-        let (projects, _): ([PagesProject]?, ResultInfo?) = try await client.performRequest(request)
-        return projects ?? []
+
+    /// Single project with full `deployment_configs`. List snapshots may omit them,
+    /// and whole-set PATCHes built from a partial snapshot would delete the rest.
+    func getPagesProject(accountId: String, projectName: String) async throws -> PagesProject {
+        let request = try factory.createAuthenticatedRequest(
+            path: "accounts/\(accountId)/pages/projects/\(projectName)"
+        )
+        let (project, _): (PagesProject?, ResultInfo?) = try await client.performRequest(request)
+        guard let project else { throw APIError.cloudflareError("Failed to load pages project") }
+        return project
     }
-    
+
+    func listPagesProjects(accountId: String) async throws -> [PagesProject] {
+        // The API returns at most 10 projects per page; fetch every page.
+        let projects: [PagesProject] = try await PaginatedFetch.allPages(path: "accounts/\(accountId)/pages/projects", perPage: 10)
+        return projects
+    }
+
     func createPagesProject(accountId: String, name: String, productionBranch: String = "main") async throws -> PagesProject {
         let payload: [String: Any] = ["name": name, "production_branch": productionBranch]
         let data = try JSONSerialization.data(withJSONObject: payload)
@@ -44,13 +56,13 @@ final class PagesService: PagesServiceProtocol {
         guard let p = project else { throw APIError.cloudflareError("Failed to create pages project") }
         return p
     }
-    
+
     func deletePagesProject(accountId: String, projectName: String) async throws {
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)", method: "DELETE")
         struct DeleteRes: Codable { let id: String? }
         let (_, _): (DeleteRes?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func updatePagesProject(
         accountId: String,
         projectName: String,
@@ -83,19 +95,24 @@ final class PagesService: PagesServiceProtocol {
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func getPagesDeployments(accountId: String, projectName: String) async throws -> [PagesDeployment] {
-        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)/deployments")
-        let (deps, _): ([PagesDeployment]?, ResultInfo?) = try await client.performRequest(request)
-        return deps ?? []
+        // Newest first; follow pagination for the most recent 100 deployments
+        // (older history can be thousands of entries and is not needed on a phone).
+        let deps: [PagesDeployment] = try await PaginatedFetch.allPages(
+            path: "accounts/\(accountId)/pages/projects/\(projectName)/deployments",
+            perPage: 25,
+            maxPages: 4
+        )
+        return deps
     }
-    
+
     func getPagesDomains(accountId: String, projectName: String) async throws -> [PagesDomain] {
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)/domains")
         let (doms, _): ([PagesDomain]?, ResultInfo?) = try await client.performRequest(request)
         return doms ?? []
     }
-    
+
     func addPagesDomain(accountId: String, projectName: String, domain: String) async throws {
         let payload: [String: Any] = ["name": domain]
         let data = try JSONSerialization.data(withJSONObject: payload)
@@ -103,37 +120,37 @@ final class PagesService: PagesServiceProtocol {
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func deletePagesDomain(accountId: String, projectName: String, domain: String) async throws {
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)/domains/\(domain)", method: "DELETE")
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func rollbackPagesDeployment(accountId: String, projectName: String, deploymentId: String) async throws {
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)/deployments/\(deploymentId)/rollback", method: "POST")
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func retryPagesDeployment(accountId: String, projectName: String, deploymentId: String) async throws {
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)/deployments/\(deploymentId)/retry", method: "POST")
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func deletePagesDeployment(accountId: String, projectName: String, deploymentId: String) async throws {
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)/deployments/\(deploymentId)", method: "DELETE")
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func getPagesDeploymentLogs(accountId: String, projectName: String, deploymentId: String) async throws -> [PagesDeploymentLog] {
         let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/pages/projects/\(projectName)/deployments/\(deploymentId)/history/logs")
         let (logs, _): (PagesDeploymentLogsResult?, ResultInfo?) = try await client.performRequest(request)
         return logs?.data ?? []
     }
-    
+
     func updatePagesEnvVars(accountId: String, projectName: String, environment: String, envVars: [String: PagesEnvVarValue]) async throws {
         var envVarsDict: [String: Any] = [:]
         for (k, v) in envVars {
@@ -153,7 +170,7 @@ final class PagesService: PagesServiceProtocol {
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func updatePagesResourceBindings(
         accountId: String,
         projectName: String,
@@ -192,7 +209,7 @@ final class PagesService: PagesServiceProtocol {
             }
             envConfigDict["ai_bindings"] = aiDict
         }
-        
+
         let payload: [String: Any] = [
             "deployment_configs": [
                 environment: envConfigDict

@@ -1,102 +1,61 @@
 import SwiftUI
 
 // MARK: - IPLookupToolView
-// Apple HIG Compliant IP Geolocation, BGP & ASN Lookup
 
+/// IP lookup: location, ASN / organization and whether the address is Cloudflare's edge.
 struct IPLookupToolView: View {
     @StateObject private var viewModel = IPLookupViewModel()
     @FocusState private var isFieldFocused: Bool
-    
+
     var body: some View {
         List {
-            // 1. Input Section
+            ToolHeaderSection(
+                tool: .ipLookup,
+                detail: "Queries BGP routing registries, Autonomous System Numbers (ASN), ISP names & physical geolocation coordinates."
+            )
             Section {
-                HStack(spacing: 8) {
-                    Image(systemName: "location.circle.fill")
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                    
-                    TextField("e.g. 1.1.1.1 or 104.21.45.12", text: $viewModel.ipInput)
-                        .keyboardType(.numbersAndPunctuation)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($isFieldFocused)
-                        .font(.body.monospacedDigit())
-                        .submitLabel(.search)
-                        .onSubmit {
-                            performQuery()
-                        }
-                    
-                    if !viewModel.ipInput.isEmpty {
-                        Button {
-                            viewModel.ipInput = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Input")
-                    }
-                }
-                
-                Button {
-                    performQuery()
-                } label: {
-                    HStack(spacing: 6) {
-                        if viewModel.isLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "location.fill")
-                        }
-                        Text(viewModel.isLoading ? LocalizedStringKey("Querying BGP & Geo…") : LocalizedStringKey("Lookup IP Geolocation & ASN"))
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-                .disabled(viewModel.ipInput.trimmingCharacters(in: .whitespaces).isEmpty || viewModel.isLoading)
+                ToolQueryField(
+                    prompt: "e.g. 1.1.1.1 or 104.21.45.12",
+                    text: $viewModel.ipInput,
+                    systemImage: AppSymbol.locationCircle,
+                    keyboard: .numbersAndPunctuation,
+                    focus: $isFieldFocused,
+                    onSubmit: performQuery
+                )
+                ToolRunButton(
+                    title: "Lookup IP Geolocation & ASN",
+                    runningTitle: "Querying BGP & Geo…",
+                    systemImage: AppSymbol.location,
+                    isRunning: viewModel.isLoading,
+                    isDisabled: viewModel.ipInput.trimmingCharacters(in: .whitespaces).isEmpty,
+                    action: performQuery
+                )
             } header: {
                 Text("Target IP Address")
-            } footer: {
-                Text("Queries BGP routing registries, Autonomous System Numbers (ASN), ISP names & physical geolocation coordinates.")
             }
-            
+
             if viewModel.isLoading && viewModel.lookupResult == nil {
                 Section {
-                    HStack {
-                        Spacer()
-                        ProgressView("Querying IP…")
-                            .padding(.vertical, 8)
-                        Spacer()
-                    }
+                    ToolLoadingRow(message: "Querying IP…")
                 }
             } else if let result = viewModel.lookupResult {
-                // 2. Identification Hero Section
                 Section("IP Identification") {
                     identificationRows(result: result)
                 }
-                
-                // 3. ASN Section
-                Section("Autonomous System (ASN)") {
-                    asnRows(result: result)
-                }
-                
-                // 4. Geolocation Section
-                Section("Geographical Location") {
-                    geoRows(result: result)
-                }
-            } else if let error = viewModel.errorMessage {
-                Section("Error") {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(verbatim: error)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
+                if result.asn != nil || result.org != nil {
+                    Section("Autonomous System (ASN)") {
+                        asnRows(result: result)
                     }
                 }
+                if hasGeoRows(result) {
+                    Section("Geographical Location") {
+                        geoRows(result: result)
+                    }
+                }
+            } else if let error = viewModel.errorMessage {
+                ToolErrorSection(message: error)
+            } else {
+                ToolEmptyHint(text: "Enter an IPv4 or IPv6 address to see where it is and which network owns it.")
             }
         }
         .listStyle(.insetGrouped)
@@ -109,39 +68,29 @@ struct IPLookupToolView: View {
         .navigationTitle("IP & ASN Lookup")
         .navigationBarTitleDisplayMode(.inline)
     }
-    
+
     private func performQuery() {
         isFieldFocused = false
-        HapticManager.impact(.light)
         Task { await viewModel.queryIP() }
     }
-    
-    // MARK: - 2. Identification Rows
+
+    // MARK: - Identification
+
     @ViewBuilder
     private func identificationRows(result: IPLookupResult) -> some View {
-        HStack {
-            Text(result.countryFlag)
-                .font(.title2)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(result.ip)
-                    .font(.headline.monospacedDigit())
-                    .foregroundStyle(.primary)
-                
-                if let city = result.city, let country = result.country {
-                    Text("\(city), \(country)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            
-            Spacer()
-            
+        IconListRow(
+            title: Text(verbatim: "\(result.countryFlag) \(result.ip)"),
+            subtitle: result.city.flatMap { city in result.country.map { Text(verbatim: "\(city), \($0)") } },
+            systemImage: AppSymbol.locationCircle
+        ) {
             Button {
                 copyToClipboard(result.ip, toast: "IP Copied")
             } label: {
-                Image(systemName: "doc.on.doc")
+                Image(systemName: AppSymbol.copy)
                     .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(minWidth: LayoutSpacing.minTapTarget, minHeight: LayoutSpacing.minTapTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Copy IP Address")
@@ -150,111 +99,63 @@ struct IPLookupToolView: View {
             Button {
                 copyToClipboard(result.ip, toast: "IP Copied")
             } label: {
-                Label("Copy IP Address", systemImage: "doc.on.doc")
+                Label("Copy IP Address", systemImage: AppSymbol.copy)
             }
         }
-        
+
         if let cloud = result.cloudProvider {
-            HStack {
-                Image(systemName: result.isCloudflareAnycast ? "bolt.shield.fill" : "cloud.fill")
-                    .foregroundStyle(result.isCloudflareAnycast ? .orange : .blue)
-                Text(cloud)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(result.isCloudflareAnycast ? .orange : .blue)
-                Spacer()
+            LabeledContent {
                 if result.isCloudflareAnycast {
-                    Text("Cloudflare Edge")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.orange)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.orange.opacity(0.12)))
+                    CapsuleBadge("Cloudflare Edge", tone: .accent, systemImage: AppSymbol.boltShield)
+                } else {
+                    Text(verbatim: cloud)
+                        .displayValue()
                 }
+            } label: {
+                Text("Cloud Provider")
             }
         }
     }
-    
-    // MARK: - 3. ASN Rows
+
+    // MARK: - ASN
+
     @ViewBuilder
     private func asnRows(result: IPLookupResult) -> some View {
         if let asn = result.asn {
-            HStack {
-                Text("ASN")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(verbatim: "AS\(asn)")
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.primary)
-            }
-            .contextMenu {
-                Button {
-                    copyToClipboard("AS\(asn)", toast: "ASN Copied")
-                } label: {
-                    Label("Copy ASN", systemImage: "doc.on.doc")
-                }
-            }
+            LabeledValueRow(title: "ASN", value: asn, isTechnical: true)
         }
-        
         if let org = result.org {
-            HStack {
-                Text("Organization")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(org)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-            }
+            LabeledValueRow(title: "Organization", value: org)
         }
     }
-    
-    // MARK: - 4. Geolocation Rows
+
+    // MARK: - Location
+
     @ViewBuilder
     private func geoRows(result: IPLookupResult) -> some View {
         if let country = result.country {
-            HStack {
-                Text("Country")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text("\(result.countryFlag) \(country)")
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-            }
+            LabeledValueRow(title: "Country", value: "\(result.countryFlag) \(country)")
         }
         if let region = result.region {
-            HStack {
-                Text("Region / State")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(region)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-            }
+            LabeledValueRow(title: "Region / State", value: region)
         }
         if let city = result.city {
-            HStack {
-                Text("City")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(city)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-            }
+            LabeledValueRow(title: "City", value: city)
         }
-        if let tz = result.timezone {
-            HStack {
-                Text("Timezone")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(tz)
-                    .font(.subheadline)
-                    .foregroundStyle(.primary)
-            }
+        if let timezone = result.timezone {
+            LabeledValueRow(title: "Timezone", value: timezone)
         }
+        if let latitude = result.latitude, let longitude = result.longitude {
+            LabeledValueRow(
+                title: "Coordinates",
+                value: "\(latitude.formatted(.number.precision(.fractionLength(4)))), \(longitude.formatted(.number.precision(.fractionLength(4))))",
+                isTechnical: true
+            )
+        }
+    }
+
+    private func hasGeoRows(_ result: IPLookupResult) -> Bool {
+        result.country != nil || result.region != nil || result.city != nil
+            || result.timezone != nil || (result.latitude != nil && result.longitude != nil)
     }
 }

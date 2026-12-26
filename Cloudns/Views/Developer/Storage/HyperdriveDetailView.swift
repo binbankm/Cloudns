@@ -1,72 +1,87 @@
 import SwiftUI
 
 // MARK: - HyperdriveDetailView
+
 // Apple HIG Compliant Cloudflare Hyperdrive Database Accelerator Details
 
 struct HyperdriveDetailView: View {
     let accountId: String
     let config: HyperdriveConfig
     @ObservedObject var viewModel: HyperdriveViewModel
-    
+    @State private var showingEdit = false
+
+    /// Refreshed copy after an edit, falling back to the value we were pushed with.
+    private var current: HyperdriveConfig { viewModel.configs.first { $0.id == config.id } ?? config }
+
+    private var headerBadges: [HeaderBadge] {
+        switch current.caching?.disabled {
+        case true: return [HeaderBadge("Cache Disabled", style: .status(.inactive))]
+        case false: return [HeaderBadge("Cache Enabled", style: .status(.success))]
+        case nil: return [HeaderBadge("Unknown", style: .neutral)]
+        }
+    }
+
     var body: some View {
         List {
+            Section {
+                ResourceHeaderCard(
+                    systemImage: AppSymbol.hyperdrive,
+                    title: current.name,
+                    badges: headerBadges
+                )
+                .cardListRow()
+            }
+
             Section("Accelerator Overview") {
-                LabeledContent("Config Name", value: config.name)
-                
-                LabeledContent("Config ID") {
-                    Text(config.id)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                .contextMenu {
-                    Button {
-                        copyToClipboard(config.id, toast: "Config ID Copied")
-                    } label: {
-                        Label("Copy ID", systemImage: "doc.on.doc")
-                    }
-                }
+                LabeledValueRow(title: "Config ID", value: current.id, isTechnical: true)
             }
-            
-            if let origin = config.origin {
+
+            if let origin = current.origin {
                 Section("Origin Database") {
-                    LabeledContent("Scheme", value: origin.scheme?.uppercased() ?? "POSTGRES")
-                    
+                    LabeledValueRow(
+                        title: "Scheme",
+                        value: origin.scheme?.uppercased() ?? "",
+                        isTechnical: true,
+                        emptyText: "Unknown"
+                    )
+
                     if let host = origin.host, !host.isEmpty {
-                        LabeledContent("Host") {
-                            Text(host)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.secondary)
-                        }
+                        LabeledValueRow(title: "Host", value: host, isTechnical: true)
                     }
-                    
-                    LabeledContent("Port", value: "\(origin.port ?? 5432)")
-                    
+
+                    LabeledValueRow(
+                        title: "Port",
+                        value: origin.port.map { "\($0)" } ?? "",
+                        isTechnical: true,
+                        emptyText: "Unknown"
+                    )
+
                     if let db = origin.database, !db.isEmpty {
-                        LabeledContent("Database Name", value: db)
+                        LabeledValueRow(title: "Database Name", value: db, isTechnical: true)
                     }
-                    
+
                     if let user = origin.user, !user.isEmpty {
-                        LabeledContent("User", value: user)
+                        LabeledValueRow(title: "User", value: user, isTechnical: true)
                     }
                 }
             }
-            
-            if let caching = config.caching {
+
+            if let maxAge = current.caching?.maxAge {
                 Section("Query Caching") {
-                    LabeledContent("Cache Status") {
-                        Text(caching.disabled == true ? LocalizedStringKey("Disabled") : LocalizedStringKey("Enabled"))
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(caching.disabled == true ? Color.secondary : Color.green)
-                    }
-                    
-                    if let maxAge = caching.maxAge {
-                        LabeledContent("Max Age", value: "\(maxAge)s")
-                    }
+                    LabeledValueRow(title: "Max Age", value: "\(maxAge)s", isTechnical: true)
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle(config.name)
+        .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Edit") { showingEdit = true }
+            }
+        }
+        .sheet(isPresented: $showingEdit) {
+            HyperdriveEditSheet(config: current, viewModel: viewModel)
+        }
     }
 }

@@ -1,29 +1,30 @@
 import SwiftUI
 
 // MARK: - WorkerBindingsView
+
 // Apple HIG Compliant Cloudflare Worker Multi-Service Resource Binding Hub
 
 struct WorkerBindingsView: View {
     let accountId: String
     let scriptName: String
     let bindings: [WorkerBinding]
-    
+
     @StateObject private var secretsViewModel: WorkerSecretsViewModel
     @State private var showingAttachResourceSheet = false
     @State private var bindingToDelete: WorkerBinding?
     @State private var showingUnbindAlert = false
-    
+
     init(accountId: String, scriptName: String, bindings: [WorkerBinding]) {
         self.accountId = accountId
         self.scriptName = scriptName
         self.bindings = bindings
         _secretsViewModel = StateObject(wrappedValue: WorkerSecretsViewModel(accountId: accountId, scriptName: scriptName))
     }
-    
+
     private var resourceBindings: [WorkerBinding] {
         secretsViewModel.hasFetchedData ? secretsViewModel.resourceBindings : bindings.filter { $0.type != "secret_text" && $0.type != "plain_text" }
     }
-    
+
     // Grouped Resources
     private var kvBindings: [WorkerBinding] { resourceBindings.filter { $0.type == "kv_namespace" } }
     private var d1Bindings: [WorkerBinding] { resourceBindings.filter { $0.type == "d1" } }
@@ -31,7 +32,7 @@ struct WorkerBindingsView: View {
     private var queueBindings: [WorkerBinding] { resourceBindings.filter { $0.type == "queue" } }
     private var aiBindings: [WorkerBinding] { resourceBindings.filter { $0.type == "ai" } }
     private var otherBindings: [WorkerBinding] { resourceBindings.filter { !["kv_namespace", "d1", "r2_bucket", "queue", "ai"].contains($0.type) } }
-    
+
     var body: some View {
         contentList
             .background(Color(uiColor: .systemGroupedBackground))
@@ -42,7 +43,7 @@ struct WorkerBindingsView: View {
                     Button {
                         showingAttachResourceSheet = true
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: AppSymbol.add)
                     }
                     .accessibilityLabel("Attach Resource")
                 }
@@ -55,7 +56,7 @@ struct WorkerBindingsView: View {
                     Task {
                         do {
                             try await secretsViewModel.deleteResourceBinding(name: binding.name)
-                            ToastManager.shared.showSuccess("Resource Unbound", icon: "link.badge.plus")
+                            ToastManager.shared.showSuccess("Resource Unbound")
                             HapticManager.notification(.success)
                         } catch {
                             ToastManager.shared.showError("Failed to Unbind Resource")
@@ -76,7 +77,7 @@ struct WorkerBindingsView: View {
                 }
             }
     }
-    
+
     @ViewBuilder
     private var contentList: some View {
         List {
@@ -88,7 +89,7 @@ struct WorkerBindingsView: View {
             loadingMessage: "Loading Bindings…",
             isEmpty: secretsViewModel.hasFetchedData && resourceBindings.isEmpty,
             emptyTitle: "No Resource Bindings",
-            emptySystemImage: "link.badge.plus",
+            emptySystemImage: AppSymbol.attach,
             emptyDescription: "Bind Cloudflare KV, D1, R2, Queues, or AI directly to this Worker.",
             emptyActionTitle: "Attach Resource",
             emptyAction: { showingAttachResourceSheet = true },
@@ -96,7 +97,7 @@ struct WorkerBindingsView: View {
             retryAction: { Task { await secretsViewModel.fetchSecrets() } }
         )
     }
-    
+
     @ViewBuilder
     private var resourcesSection: some View {
         if !kvBindings.isEmpty {
@@ -130,74 +131,52 @@ struct WorkerBindingsView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private func bindingRow(_ binding: WorkerBinding) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: bindingIcon(for: binding.type), color: bindingColor(for: binding.type))
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(binding.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                let detail = bindingDetail(binding)
-                if !detail.isEmpty {
-                    Text(detail)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-            }
-            
-            Spacer()
-            
-            Text(bindingBadgeTitle(for: binding.type))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(bindingColor(for: binding.type))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(bindingColor(for: binding.type).opacity(0.12)))
+        IconListRow(
+            title: Text(verbatim: binding.name),
+            subtitle: bindingDetail(binding).isEmpty ? nil : Text(verbatim: bindingDetail(binding)),
+            systemImage: bindingIcon(for: binding.type)
+        ) {
+            Text(verbatim: bindingBadgeTitle(for: binding.type))
+                .capsuleBadge(.neutral)
         }
-        .padding(.vertical, 2)
         .contextMenu {
             Button {
                 copyToClipboard(binding.name, toast: "Variable Name Copied")
             } label: {
-                Label("Copy Variable Name", systemImage: "doc.on.doc")
+                Label("Copy Variable Name", systemImage: AppSymbol.copy)
             }
-            
+
             let detail = bindingDetail(binding)
             if !detail.isEmpty {
                 Button {
                     copyToClipboard(detail, toast: "Resource Target Copied")
                 } label: {
-                    Label("Copy Target ID", systemImage: "link")
+                    Label("Copy Target ID", systemImage: AppSymbol.copy)
                 }
             }
-            
+
             Divider()
-            
+
             Button(role: .destructive) {
                 bindingToDelete = binding
                 showingUnbindAlert = true
                 HapticManager.impact(.medium)
             } label: {
-                Label("Unbind Resource", systemImage: "link.badge.plus")
+                Label("Unbind Resource", systemImage: AppSymbol.attach)
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
+            ConfirmDeleteSwipeButton("Unbind", systemImage: AppSymbol.attach) {
                 HapticManager.impact(.medium)
                 bindingToDelete = binding
                 showingUnbindAlert = true
-            } label: {
-                Label("Unbind", systemImage: "link.badge.plus")
             }
-            .tint(.red)
         }
     }
-    
+
     private func bindingDetail(_ binding: WorkerBinding) -> String {
         if let ns = binding.namespaceId { return "Namespace: \(ns)" }
         if let db = binding.databaseId { return "Database: \(db)" }
@@ -206,21 +185,21 @@ struct WorkerBindingsView: View {
         if let s = binding.service { return "Service: \(s)" }
         return ""
     }
-    
+
     private func bindingIcon(for type: String) -> String {
         switch type.lowercased() {
-        case "kv_namespace": return "key.fill"
-        case "r2_bucket": return "externaldrive.fill"
-        case "d1": return "cylinder.split.1x2.fill"
-        case "queue": return "tray.2.fill"
-        case "service": return "network"
-        case "durable_object_namespace": return "cube.fill"
-        case "hyperdrive": return "bolt.horizontal.fill"
-        case "ai": return "brain.head.profile"
-        default: return "shippingbox.fill"
+        case "kv_namespace": return AppSymbol.key
+        case "r2_bucket": return AppSymbol.drive
+        case "d1": return AppSymbol.database
+        case "queue": return AppSymbol.queue
+        case "service": return AppSymbol.network
+        case "durable_object_namespace": return AppSymbol.durableObjects
+        case "hyperdrive": return AppSymbol.hyperdrive
+        case "ai": return AppSymbol.ai
+        default: return AppSymbol.package
         }
     }
-    
+
     private func bindingBadgeTitle(for type: String) -> String {
         switch type.lowercased() {
         case "kv_namespace": return "KV"
@@ -233,20 +212,6 @@ struct WorkerBindingsView: View {
         default: return type.capitalized
         }
     }
-    
-    private func bindingColor(for type: String) -> Color {
-        switch type.lowercased() {
-        case "kv_namespace": return .purple
-        case "r2_bucket": return .blue
-        case "d1": return .indigo
-        case "queue": return .orange
-        case "service": return .teal
-        case "durable_object_namespace": return .cyan
-        case "hyperdrive": return .green
-        case "ai": return .pink
-        default: return .secondary
-        }
-    }
 }
 
 // MARK: - WorkerAttachResourceBindingSheetView (Inlined & Cohesive)
@@ -255,22 +220,22 @@ struct WorkerAttachResourceBindingSheetView: View {
     let accountId: String
     @ObservedObject var viewModel: WorkerSecretsViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var bindingType = "kv_namespace"
     @State private var bindingName = ""
     @State private var targetIdentifier = ""
     @State private var isCustomInput = false
-    
+
     // Existing Account Resources
     @State private var kvNamespaces: [KVNamespace] = []
     @State private var d1Databases: [D1Database] = []
     @State private var r2Buckets: [R2Bucket] = []
     @State private var queues: [CFQueue] = []
     @State private var isLoadingResources = false
-    
+
     @State private var isSaving = false
     @State private var errorMessage: String?
-    
+
     let bindingTypes = [
         ("KV Namespace", "kv_namespace"),
         ("D1 Database", "d1"),
@@ -278,7 +243,7 @@ struct WorkerAttachResourceBindingSheetView: View {
         ("Queue", "queue"),
         ("Workers AI", "ai")
     ]
-    
+
     var body: some View {
         NavigationStack {
             Form {
@@ -288,37 +253,35 @@ struct WorkerAttachResourceBindingSheetView: View {
                             Text(verbatim: label).tag(value)
                         }
                     }
+                    .selectableMenuValue()
                     .onChange(of: bindingType) { newType in
                         targetIdentifier = ""
                         autoSelectFirstResource(for: newType)
                     }
                 }
-                
+
                 Section(header: Text("Resource Selection")) {
                     if bindingType == "ai" {
-                        HStack(spacing: 8) {
-                            Image(systemName: "brain.head.profile")
-                                .foregroundStyle(.pink)
-                            Text("Workers AI runtime binding requires no external ID.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
+                        IconListRow(
+                            title: Text("Workers AI runtime binding requires no external ID."),
+                            systemImage: AppSymbol.ai
+                        )
                     } else if !isCustomInput && hasExistingResources(for: bindingType) {
                         Picker(resourcePickerLabel, selection: $targetIdentifier) {
                             ForEach(resourcePickerOptions(for: bindingType), id: \.id) { opt in
                                 Text(opt.title).tag(opt.id)
                             }
                         }
+                        .selectableMenuValue()
                         .onChange(of: targetIdentifier) { newId in
                             updateBindingNameForSelectedTarget(targetId: newId, type: bindingType)
                         }
                     } else {
-                        TextField(targetPlaceholder, text: $targetIdentifier)
-                            .keyboardType(.asciiCapable)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.body.monospaced())
-                        
+                        LabeledFormField(
+                            title: LocalizedStringKey(targetPlaceholder), text: $targetIdentifier,
+                            keyboard: .asciiCapable, isTechnical: true
+                        )
+
                         if hasExistingResources(for: bindingType) {
                             Button {
                                 isCustomInput = false
@@ -330,26 +293,25 @@ struct WorkerAttachResourceBindingSheetView: View {
                         }
                     }
                 }
-                
-                Section(header: Text("Binding Variable Name"), footer: Text("The JavaScript global identifier to access this resource in your code (e.g. env.\(bindingName.isEmpty ? "MY_RESOURCE" : bindingName)).")) {
-                    TextField("Variable Name (e.g. MY_KV)", text: $bindingName)
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
+
+                Section {
+                    LabeledFormField(
+                        title: "Variable Name", text: $bindingName,
+                        prompt: "MY_KV", keyboard: .asciiCapable, isTechnical: true,
+                        autocapitalization: .characters
+                    )
+                } header: {
+                    Text("Binding Variable Name")
+                } footer: {
+                    FeatureFooter(
+                        text: """
+                        The JavaScript global identifier to access this resource in your code \
+                        (e.g. env.\(bindingName.isEmpty ? "MY_RESOURCE" : bindingName)).
+                        """
+                    )
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Attach Resource")
@@ -366,7 +328,7 @@ struct WorkerAttachResourceBindingSheetView: View {
                             errorMessage = nil
                             let name = bindingName.trimmingCharacters(in: .whitespaces)
                             let target = targetIdentifier.trimmingCharacters(in: .whitespaces)
-                            
+
                             let binding = WorkerBinding(
                                 name: name,
                                 type: bindingType,
@@ -376,10 +338,10 @@ struct WorkerAttachResourceBindingSheetView: View {
                                 text: nil,
                                 queueName: bindingType == "queue" ? target : nil
                             )
-                            
+
                             do {
                                 try await viewModel.saveResourceBinding(binding: binding)
-                                ToastManager.shared.showSuccess("Resource Attached", icon: "link.badge.plus")
+                                ToastManager.shared.showSuccess("Resource Attached")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {
@@ -389,7 +351,11 @@ struct WorkerAttachResourceBindingSheetView: View {
                             isSaving = false
                         }
                     }
-                    .disabled(bindingName.trimmingCharacters(in: .whitespaces).isEmpty || (bindingType != "ai" && targetIdentifier.trimmingCharacters(in: .whitespaces).isEmpty) || isSaving)
+                    .disabled(
+                        bindingName.trimmingCharacters(in: .whitespaces).isEmpty
+                            || (bindingType != "ai" && targetIdentifier.trimmingCharacters(in: .whitespaces).isEmpty)
+                            || isSaving
+                    )
                 }
             }
             .interactiveDismissDisabled(isSaving)
@@ -398,7 +364,7 @@ struct WorkerAttachResourceBindingSheetView: View {
             }
         }
     }
-    
+
     private var resourcePickerLabel: String {
         switch bindingType {
         case "kv_namespace": return "KV Namespace"
@@ -408,7 +374,7 @@ struct WorkerAttachResourceBindingSheetView: View {
         default: return "Resource"
         }
     }
-    
+
     private var targetPlaceholder: String {
         switch bindingType {
         case "kv_namespace": return "KV Namespace ID"
@@ -418,7 +384,7 @@ struct WorkerAttachResourceBindingSheetView: View {
         default: return "Target ID"
         }
     }
-    
+
     private func hasExistingResources(for type: String) -> Bool {
         switch type {
         case "kv_namespace": return !kvNamespaces.isEmpty
@@ -428,7 +394,7 @@ struct WorkerAttachResourceBindingSheetView: View {
         default: return false
         }
     }
-    
+
     private func resourcePickerOptions(for type: String) -> [(id: String, title: String)] {
         switch type {
         case "kv_namespace":
@@ -443,7 +409,7 @@ struct WorkerAttachResourceBindingSheetView: View {
             return []
         }
     }
-    
+
     private func autoSelectFirstResource(for type: String) {
         switch type {
         case "kv_namespace":
@@ -472,7 +438,7 @@ struct WorkerAttachResourceBindingSheetView: View {
             break
         }
     }
-    
+
     private func updateBindingNameForSelectedTarget(targetId: String, type: String) {
         switch type {
         case "kv_namespace":
@@ -495,21 +461,26 @@ struct WorkerAttachResourceBindingSheetView: View {
             break
         }
     }
-    
+
     private func fetchAccountResources() async {
         isLoadingResources = true
         async let kvTask = try? KVService.shared.getKVNamespaces(accountId: accountId)
         async let d1Task = try? D1Service.shared.getD1Databases(accountId: accountId)
         async let r2Task = try? R2Service.shared.getR2Buckets(accountId: accountId)
         async let queueTask = try? QueueService.shared.getQueues(accountId: accountId)
-        
+
         let (kvRes, d1Res, r2Res, queueRes) = await (kvTask, d1Task, r2Task, queueTask)
-        
+
         await MainActor.run {
             self.kvNamespaces = kvRes ?? []
             self.d1Databases = d1Res ?? []
             self.r2Buckets = r2Res ?? []
             self.queues = queueRes ?? []
+            if kvRes == nil || d1Res == nil || r2Res == nil || queueRes == nil {
+                self.errorMessage = String(
+                    localized: "Some account resources could not be loaded. You can still enter an ID manually."
+                )
+            }
             self.isLoadingResources = false
             if targetIdentifier.isEmpty {
                 autoSelectFirstResource(for: bindingType)

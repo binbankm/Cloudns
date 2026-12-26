@@ -4,50 +4,47 @@ import Foundation
 
 public struct EdgeLatencyPing: Identifiable, Equatable, Sendable {
     public let id: Int
+    /// Round-trip time; `0` on a failed round.
     public let latencyMs: Double
+    /// HTTP status of the probe, `0` when no response arrived.
     public let httpStatus: Int
-    public let isSuccess: Bool
-    
-    public init(id: Int, latencyMs: Double, httpStatus: Int, isSuccess: Bool) {
+
+    public var isSuccess: Bool { httpStatus != 0 }
+
+    public init(id: Int, latencyMs: Double, httpStatus: Int) {
         self.id = id
         self.latencyMs = latencyMs
         self.httpStatus = httpStatus
-        self.isSuccess = isSuccess
     }
 }
 
 public struct EdgeLatencyResult: Equatable, Sendable {
-    public let host: String
     public let pings: [EdgeLatencyPing]
     public let minMs: Double
     public let maxMs: Double
     public let avgMs: Double
     public let jitterMs: Double
     public let packetLossPercent: Double
-    public let httpProtocol: String
-    public let serverHeader: String
+    /// `Server` header of the last answered probe, when sent.
+    public let serverHeader: String?
     public let isCloudflareEdge: Bool
-    
+
     public init(
-        host: String,
         pings: [EdgeLatencyPing],
         minMs: Double,
         maxMs: Double,
         avgMs: Double,
         jitterMs: Double,
         packetLossPercent: Double,
-        httpProtocol: String = "HTTP/2",
-        serverHeader: String = "cloudflare",
-        isCloudflareEdge: Bool = true
+        serverHeader: String? = nil,
+        isCloudflareEdge: Bool = false
     ) {
-        self.host = host
         self.pings = pings
         self.minMs = minMs
         self.maxMs = maxMs
         self.avgMs = avgMs
         self.jitterMs = jitterMs
         self.packetLossPercent = packetLossPercent
-        self.httpProtocol = httpProtocol
         self.serverHeader = serverHeader
         self.isCloudflareEdge = isCloudflareEdge
     }

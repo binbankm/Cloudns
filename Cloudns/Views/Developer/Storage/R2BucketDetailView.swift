@@ -2,6 +2,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // MARK: - R2BucketDetailView
+
 // Apple HIG Compliant Cloudflare R2 Object Storage Bucket Explorer
 
 struct R2BucketDetailView: View {
@@ -12,35 +13,39 @@ struct R2BucketDetailView: View {
     @State private var selectedObject: R2Object?
     @State private var objectToDelete: R2Object?
     @State private var showingDeleteConfirm = false
-    
+
     init(accountId: String, bucket: R2Bucket) {
         self.accountId = accountId
         self.bucket = bucket
         _viewModel = StateObject(wrappedValue: R2BucketDetailViewModel(accountId: accountId, bucket: bucket))
     }
-    
+
     var body: some View {
         List {
-            if !viewModel.objects.isEmpty {
+            Section {
+                ResourceHeaderCard(
+                    systemImage: AppSymbol.r2,
+                    title: bucket.name
+                )
+                .cardListRow()
+            }
+
+            if bucket.creationDate != nil || bucket.location != nil {
                 Section("Bucket Information") {
-                    if let created = bucket.creationDate, let date = DateFormatters.parseISO8601(created) {
-                        LabeledContent("Created") {
-                            Text(date.displayFormatted(date: .abbreviated, time: .omitted))
-                                .font(.body.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
+                    if let created = bucket.creationDate,
+                       let date = DateFormatters.parseISO8601(created) {
+                        LabeledValueRow(
+                            title: "Created",
+                            value: date.displayFormatted(date: .abbreviated, time: .omitted)
+                        )
                     }
-                    
+
                     if let loc = bucket.location {
-                        LabeledContent("Location") {
-                            Text(loc.uppercased())
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
+                        LabeledValueRow(title: "Location", value: loc.uppercased(), isTechnical: true)
                     }
                 }
             }
-            
+
             if !viewModel.filteredObjects.isEmpty {
                 Section("Objects (\(viewModel.filteredObjects.count))") {
                     ForEach(viewModel.filteredObjects) { obj in
@@ -54,28 +59,25 @@ struct R2BucketDetailView: View {
                             Button {
                                 copyToClipboard(obj.key, toast: "Object Key Copied")
                             } label: {
-                                Label("Copy Key", systemImage: "doc.on.doc")
+                                Label("Copy Key", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 HapticManager.impact(.medium)
                                 objectToDelete = obj
                                 showingDeleteConfirm = true
                             } label: {
-                                Label("Delete Object", systemImage: "trash")
+                                Label("Delete Object", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 objectToDelete = obj
                                 showingDeleteConfirm = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
                         }
                     }
                 }
@@ -87,13 +89,13 @@ struct R2BucketDetailView: View {
             loadingMessage: "Loading Objects…",
             isEmpty: viewModel.hasFetchedData && viewModel.objects.isEmpty && viewModel.errorMessage == nil,
             emptyTitle: "No Objects in Bucket",
-            emptySystemImage: "tray.and.arrow.up",
+            emptySystemImage: AppSymbol.upload,
             emptyDescription: "This R2 bucket is currently empty. Upload objects to get started.",
             emptyActionTitle: "Upload Object",
             emptyAction: { showingUploadSheet = true },
             isSearchEmpty: viewModel.hasFetchedData && !viewModel.objects.isEmpty && viewModel.filteredObjects.isEmpty && !viewModel.searchText.isEmpty,
             searchQuery: viewModel.searchText,
-            errorMessage: viewModel.errorMessage.map { LocalizedStringKey($0) },
+            errorMessage: viewModel.objects.isEmpty ? viewModel.errorMessage.map { LocalizedStringKey($0) } : nil,
             retryAction: { Task { await viewModel.fetchObjects() } }
         )
         .scrollDismissesKeyboard(.interactively)
@@ -111,14 +113,14 @@ struct R2BucketDetailView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 HStack(spacing: 8) {
                     NavigationLink(destination: R2BucketSettingsView(accountId: accountId, bucketName: bucket.name)) {
-                        Image(systemName: "gearshape")
+                        Image(systemName: AppSymbol.settings)
                     }
                     .accessibilityLabel("Bucket Settings")
-                    
+
                     Button {
                         showingUploadSheet = true
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: AppSymbol.add)
                     }
                     .accessibilityLabel("Upload Object")
                 }
@@ -137,7 +139,7 @@ struct R2BucketDetailView: View {
                 Task {
                     do {
                         try await viewModel.deleteObject(key: obj.key)
-                        ToastManager.shared.showSuccess("Object Deleted", icon: "trash.fill")
+                        ToastManager.shared.showSuccess("Object Deleted")
                         HapticManager.notification(.success)
                     } catch {
                         ToastManager.shared.showError("Failed to Delete Object")
@@ -164,46 +166,34 @@ struct R2BucketDetailView: View {
 
 struct R2ObjectRowView: View {
     let object: R2Object
-    
+
     private var fileIcon: String {
         let ext = (object.key as NSString).pathExtension.lowercased()
         switch ext {
-        case "jpg", "jpeg", "png", "webp", "gif", "svg": return "photo"
-        case "mp4", "mov", "webm": return "film"
-        case "mp3", "wav", "aac": return "waveform"
-        case "json", "js", "ts", "html", "css", "py": return "curlybraces"
-        case "zip", "tar", "gz": return "doc.zipper"
-        case "pdf": return "doc.text.fill"
-        default: return "doc"
+        case "jpg", "jpeg", "png", "webp", "gif", "svg": return AppSymbol.photo
+        case "mp4", "mov", "webm": return AppSymbol.film
+        case "mp3", "wav", "aac": return AppSymbol.waveform
+        case "json", "js", "ts", "html", "css", "py": return AppSymbol.code
+        case "zip", "tar", "gz": return AppSymbol.bundle
+        case "pdf": return AppSymbol.fileTextFill
+        default: return AppSymbol.file
         }
     }
-    
+
     var body: some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: fileIcon, color: .blue)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(object.key)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                
-                HStack(spacing: 8) {
-                    Text(ByteCountFormatter.string(fromByteCount: Int64(object.size), countStyle: .file))
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                    
-                    if let uploaded = object.uploaded, let date = DateFormatters.parseISO8601(uploaded) {
-                        Text(date.displayFormatted(date: .abbreviated, time: .omitted))
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            
-            Spacer()
+        IconListRow(
+            title: Text(verbatim: object.key),
+            subtitle: subtitle,
+            systemImage: fileIcon
+        )
+    }
+
+    private var subtitle: Text {
+        let size = ByteCountFormatter.string(fromByteCount: Int64(object.size), countStyle: .file)
+        guard let uploaded = object.uploaded, let date = DateFormatters.parseISO8601(uploaded) else {
+            return Text(verbatim: size)
         }
-        .padding(.vertical, 2)
+        return Text(verbatim: "\(size) · \(date.displayFormatted(date: .abbreviated, time: .omitted))")
     }
 }
 
@@ -212,53 +202,39 @@ struct R2ObjectRowView: View {
 struct R2UploadObjectSheetView: View {
     @ObservedObject var viewModel: R2BucketDetailViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var objectKey = ""
     @State private var textContent = ""
     @State private var contentType = "text/plain"
     @State private var isUploading = false
     @State private var errorMessage: String?
-    
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("my-file.txt", text: $objectKey)
-                        .font(.body.monospaced())
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Object Key")
+                    LabeledFormField(
+                        title: "Object Key", text: $objectKey,
+                        prompt: "my-file.txt", keyboard: .asciiCapable, isTechnical: true
+                    )
                 } footer: {
-                    Text("Path/filename in the bucket (e.g. assets/config.json).")
+                    FeatureFooter(text: "Path/filename in the bucket (e.g. assets/config.json).")
                 }
-                
-                Section("Content Type") {
-                    TextField("text/plain", text: $contentType)
-                        .font(.body.monospaced())
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+
+                Section {
+                    LabeledFormField(
+                        title: "Content Type", text: $contentType,
+                        prompt: "text/plain", keyboard: .asciiCapable, isTechnical: true
+                    )
                 }
-                
+
                 Section("Text Content") {
                     TextEditor(text: $textContent)
                         .font(.footnote.monospaced())
                         .frame(minHeight: 140)
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Upload Object")
@@ -280,7 +256,7 @@ struct R2UploadObjectSheetView: View {
                                     data: data,
                                     contentType: contentType
                                 )
-                                ToastManager.shared.showSuccess("Object Uploaded", icon: "arrow.up.doc.fill")
+                                ToastManager.shared.showSuccess("Object Uploaded")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {
@@ -304,39 +280,48 @@ struct R2ObjectDetailSheetView: View {
     @ObservedObject var viewModel: R2BucketDetailViewModel
     let object: R2Object
     @Environment(\.dismiss) private var dismiss
-    
+    @State private var showingDeleteConfirm = false
+    @State private var isDeleting = false
+
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    ResourceHeaderCard(
+                        systemImage: AppSymbol.file,
+                        title: object.key,
+                        badges: object.storageClass.flatMap { $0.isEmpty ? nil : $0 }.map {
+                            [HeaderBadge(verbatim: $0, style: .neutral)]
+                        } ?? [HeaderBadge("Unknown", style: .neutral)]
+                    )
+                    .cardListRow()
+                }
+
                 Section("Object Details") {
-                    LabeledContent("Key", value: object.key)
-                    LabeledContent("Size", value: ByteCountFormatter.string(fromByteCount: Int64(object.size), countStyle: .file))
+                    LabeledValueRow(
+                        title: "Size",
+                        value: ByteCountFormatter.string(
+                            fromByteCount: Int64(object.size), countStyle: .file
+                        ),
+                        isTechnical: true
+                    )
                     if let etag = object.etag {
-                        LabeledContent("ETag", value: etag)
+                        LabeledValueRow(title: "ETag", value: etag, isTechnical: true)
                     }
-                    if let uploaded = object.uploaded, let date = DateFormatters.parseISO8601(uploaded) {
-                        LabeledContent("Uploaded") {
-                            Text(date.displayFormatted(date: .abbreviated, time: .standard))
-                        }
-                    }
-                    if let storageClass = object.storageClass {
-                        LabeledContent("Storage Class", value: storageClass)
+                    if let uploaded = object.uploaded,
+                       let date = DateFormatters.parseISO8601(uploaded) {
+                        LabeledValueRow(
+                            title: "Uploaded",
+                            value: date.displayFormatted(date: .abbreviated, time: .standard)
+                        )
                     }
                 }
-                
+
                 Section {
-                    Button(role: .destructive) {
-                        HapticManager.impact(.medium)
-                        Task {
-                            try? await viewModel.deleteObject(key: object.key)
-                            ToastManager.shared.showSuccess("Object Deleted", icon: "trash.fill")
-                            HapticManager.notification(.success)
-                            dismiss()
-                        }
-                    } label: {
-                        Text("Delete Object")
-                            .frame(maxWidth: .infinity, alignment: .center)
+                    FeatureDestructiveRow(title: "Delete Object", icon: AppSymbol.delete) {
+                        showingDeleteConfirm = true
                     }
+                    .disabled(isDeleting)
                 }
             }
             .listStyle(.insetGrouped)
@@ -347,6 +332,26 @@ struct R2ObjectDetailSheetView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .confirmationDialog("Delete Object", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
+                Button("Delete '\(object.key)'", role: .destructive) {
+                    Task {
+                        isDeleting = true
+                        do {
+                            try await viewModel.deleteObject(key: object.key)
+                            ToastManager.shared.showSuccess("Object Deleted")
+                            HapticManager.notification(.success)
+                            dismiss()
+                        } catch {
+                            ToastManager.shared.showError("Failed to Delete Object")
+                            HapticManager.notification(.error)
+                        }
+                        isDeleting = false
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Are you sure you want to delete object '\(object.key)'? This cannot be undone.")
             }
         }
     }

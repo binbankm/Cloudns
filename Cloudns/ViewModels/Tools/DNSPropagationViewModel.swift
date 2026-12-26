@@ -1,46 +1,33 @@
-import Foundation
-import SwiftUI
 import Combine
+import Foundation
 
 @MainActor
 final class DNSPropagationViewModel: BaseLoadableViewModel {
     @Published var propagationDomain = ""
     @Published var propagationType = "A"
-    @Published var expectedIP = ""
+    @Published var expectedValue = ""
     @Published var propagationResult: DNSPropagationResult?
-    @Published var isPropagationLoading = false
-    @Published var propagationError: String?
-    
+
     let recordTypes = ["A", "AAAA", "CNAME", "MX", "TXT", "NS", "SOA"]
-    
-    private let propagationService: DNSPropagationServiceProtocol
-    
-    init(propagationService: DNSPropagationServiceProtocol = DNSPropagationService.shared) {
-        self.propagationService = propagationService
+
+    private let service: DNSPropagationServiceProtocol
+
+    init(service: DNSPropagationServiceProtocol = DNSPropagationService.shared) {
+        self.service = service
         super.init()
     }
-    
+
     func queryPropagation() async {
-        let clean = propagationDomain.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !clean.isEmpty else { return }
-        
-        isPropagationLoading = true
-        propagationError = nil
+        let domain = propagationDomain.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !domain.isEmpty else { return }
         propagationResult = nil
-        
-        do {
-            let res = try await propagationService.performDNSPropagation(
-                domain: clean,
-                type: propagationType,
-                expectedIP: expectedIP.isEmpty ? nil : expectedIP
+        let expected = expectedValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        await executeLoadingTask {
+            self.propagationResult = try await self.service.performDNSPropagation(
+                domain: domain,
+                type: self.propagationType,
+                expectedValue: expected.isEmpty ? nil : expected
             )
-            self.propagationResult = res
-            self.hasFetchedData = true
-            HapticManager.success()
-        } catch {
-            self.propagationError = error.localizedDescription
-            HapticManager.error()
         }
-        isPropagationLoading = false
     }
 }

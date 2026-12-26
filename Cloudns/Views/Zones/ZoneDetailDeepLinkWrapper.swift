@@ -1,16 +1,17 @@
 import SwiftUI
 
 // MARK: - ZoneDetailDeepLinkWrapper
+
 // Apple HIG Compliant Deep Link Loader for Domains (iOS 16.0+)
 
 struct ZoneDetailDeepLinkWrapper: View {
     let zoneId: String
     let onDismiss: () -> Void
-    
+
     @State private var loadedZone: Zone?
     @State private var isLoading = true
     @State private var errorMessage: String?
-    
+
     var body: some View {
         Group {
             if let zone = loadedZone {
@@ -24,22 +25,10 @@ struct ZoneDetailDeepLinkWrapper: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                VStack(spacing: 12) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(.largeTitle).weight(.light))
-                        .foregroundStyle(.orange)
-                    Text("Unable to Load")
-                        .font(.headline)
-                    Text(errorMessage ?? String(localized: "Unable to load domain"))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Button("Try Again") {
-                        Task { await loadZone() }
-                    }
-                    .buttonStyle(.bordered)
-                    .padding(.top, 4)
+                // Cloudflare's own wording stays under "Details"; the summary is localized.
+                NativeErrorStateView(message: errorMessage ?? String(localized: "Unable to load domain")) {
+                    Task { await loadZone() }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .toolbar {
@@ -54,13 +43,13 @@ struct ZoneDetailDeepLinkWrapper: View {
             await loadZone()
         }
     }
-    
+
     private func loadZone() async {
-        guard !zoneId.isEmpty, zoneId != "placeholder-zone-id", zoneId != "placeholder" else {
+        guard WidgetIdentifier.isUsable(zoneId) else {
             onDismiss()
             return
         }
-        
+
         isLoading = true
         // 1. Check local SWR cache first
         let cacheKey = SWRCacheStore.accountScopedKey("cloudflare_zones_list")
@@ -70,7 +59,7 @@ struct ZoneDetailDeepLinkWrapper: View {
             self.isLoading = false
             return
         }
-        
+
         // 2. Fetch fresh from network
         do {
             let fetched = try await ZoneService.shared.getZoneDetails(zoneId: zoneId)

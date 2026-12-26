@@ -1,13 +1,14 @@
 import SwiftUI
 
 // MARK: - WorkerRoutesView
+
 // Apple HIG Compliant Cloudflare Worker Domain & Route Management
 
 struct WorkerRoutesView: View {
     let accountId: String
     let scriptName: String
     let fallbackRoutes: [String]
-    
+
     @State private var customDomains: [WorkerCustomDomain] = []
     @State private var isLoading = false
     @State private var hasFetchedData = false
@@ -15,7 +16,7 @@ struct WorkerRoutesView: View {
     @State private var showingAttachSheet = false
     @State private var domainToDelete: WorkerCustomDomain?
     @State private var showingDeleteAlert = false
-    
+
     var body: some View {
         contentView
             .navigationTitle("Domains & Routes")
@@ -25,7 +26,7 @@ struct WorkerRoutesView: View {
                     Button {
                         showingAttachSheet = true
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: AppSymbol.add)
                     }
                     .accessibilityLabel("Attach Custom Domain")
                 }
@@ -40,7 +41,7 @@ struct WorkerRoutesView: View {
                     Task {
                         do {
                             try await WorkerService.shared.detachWorkerDomain(accountId: accountId, domainId: dom.id)
-                            ToastManager.shared.showSuccess("Domain Detached", icon: "trash.fill")
+                            ToastManager.shared.showSuccess("Domain Detached")
                             HapticManager.notification(.success)
                             await fetchDomains()
                         } catch {
@@ -62,19 +63,18 @@ struct WorkerRoutesView: View {
                 }
             }
     }
-    
+
     @ViewBuilder
     private var contentView: some View {
         List {
             // MARK: - Custom Domains
+
             Section(
                 header: Text("Custom Domains (\(customDomains.count))"),
-                footer: Text("Custom domains map directly to this Worker without requiring DNS or SSL certificate configuration.")
+                footer: FeatureFooter(text: "Custom domains map directly to this Worker without requiring DNS or SSL certificate configuration.")
             ) {
                 if customDomains.isEmpty {
-                    Text("No custom domains attached.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    InlineEmptyRow("No custom domains attached.")
                 } else {
                     ForEach(customDomains) { dom in
                         domainRow(dom)
@@ -82,53 +82,47 @@ struct WorkerRoutesView: View {
                                 Button {
                                     copyToClipboard(dom.hostname, toast: "Hostname Copied")
                                 } label: {
-                                    Label("Copy Hostname", systemImage: "doc.on.doc")
+                                    Label("Copy Hostname", systemImage: AppSymbol.copy)
                                 }
-                                
+
                                 Divider()
-                                
+
                                 Button(role: .destructive) {
                                     domainToDelete = dom
                                     showingDeleteAlert = true
                                     HapticManager.impact(.medium)
                                 } label: {
-                                    Label("Detach Domain", systemImage: "trash")
+                                    Label("Detach Domain", systemImage: AppSymbol.delete)
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
+                                ConfirmDeleteSwipeButton("Detach", systemImage: AppSymbol.delete) {
                                     HapticManager.impact(.medium)
                                     domainToDelete = dom
                                     showingDeleteAlert = true
-                                } label: {
-                                    Label("Detach", systemImage: "trash")
                                 }
-                                .tint(.red)
                             }
                     }
                 }
             }
-            
+
             // MARK: - Standard Zone Routes
+
             if !fallbackRoutes.isEmpty {
                 Section(
                     header: Text("Zone Routes (\(fallbackRoutes.count))"),
-                    footer: Text("Enterprise/Zone routes pattern-matched against Cloudflare Edge requests.")
+                    footer: FeatureFooter(text: "Enterprise/Zone routes pattern-matched against Cloudflare Edge requests.")
                 ) {
                     ForEach(fallbackRoutes, id: \.self) { route in
-                        HStack(spacing: 12) {
-                            ListRowIcon(icon: "arrow.triangle.swap", color: .blue)
-                            
-                            Text(route)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.primary)
-                        }
-                        .padding(.vertical, 2)
+                        IconListRow(
+                            title: Text(verbatim: route),
+                            systemImage: AppSymbol.transform
+                        )
                         .contextMenu {
                             Button {
                                 copyToClipboard(route, toast: "Route Copied")
                             } label: {
-                                Label("Copy Route Pattern", systemImage: "doc.on.doc")
+                                Label("Copy Route Pattern", systemImage: AppSymbol.copy)
                             }
                         }
                     }
@@ -141,7 +135,7 @@ struct WorkerRoutesView: View {
             loadingMessage: "Loading Routes…",
             isEmpty: hasFetchedData && customDomains.isEmpty && fallbackRoutes.isEmpty,
             emptyTitle: "No Routes Configured",
-            emptySystemImage: "link",
+            emptySystemImage: AppSymbol.link,
             emptyDescription: "Attach a custom hostname to route requests to this Worker.",
             emptyActionTitle: "Attach Domain",
             emptyAction: { showingAttachSheet = true },
@@ -149,29 +143,16 @@ struct WorkerRoutesView: View {
             retryAction: { Task { await fetchDomains() } }
         )
     }
-    
+
     @ViewBuilder
     private func domainRow(_ dom: WorkerCustomDomain) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            ListRowIcon(icon: "link", color: .teal)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(dom.hostname)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                
-                if let zName = dom.zoneName {
-                    Text(zName)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            
-            Spacer()
-        }
-        .padding(.vertical, 2)
+        IconListRow(
+            title: Text(verbatim: dom.hostname),
+            subtitle: dom.zoneName.map { Text(verbatim: $0) },
+            systemImage: AppSymbol.link
+        )
     }
-    
+
     private func fetchDomains() async {
         isLoading = true
         errorMessage = nil
@@ -193,34 +174,25 @@ struct WorkerAttachDomainSheetView: View {
     let scriptName: String
     let onAttached: () -> Void
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var hostname = ""
     @State private var isAttaching = false
     @State private var errorMessage: String?
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Custom Domain"), footer: Text("Enter the hostname (e.g. api.example.com) to attach to this Worker.")) {
-                    TextField("api.example.com", text: $hostname)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospacedDigit())
-                        .submitLabel(.done)
+                Section {
+                    LabeledFormField(
+                        title: "Custom Domain", text: $hostname,
+                        prompt: "api.example.com", keyboard: .URL, isTechnical: true
+                    )
+                    .submitLabel(.done)
+                } footer: {
+                    FeatureFooter(text: "Enter the hostname (e.g. api.example.com) to attach to this Worker.")
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Attach Domain")
@@ -236,11 +208,25 @@ struct WorkerAttachDomainSheetView: View {
                             isAttaching = true
                             errorMessage = nil
                             do {
-                                let trimmedHost = hostname.trimmingCharacters(in: .whitespaces)
-                                let (zones, _) = (try? await ZoneService.shared.getZones()) ?? ([], nil)
-                                let matchedZone = zones.first(where: { trimmedHost.hasSuffix($0.name) })
-                                let targetZoneId = matchedZone?.id ?? zones.first?.id ?? ""
-                                
+                                let trimmedHost = hostname
+                                    .trimmingCharacters(in: .whitespaces)
+                                    .lowercased()
+                                    .trimmingCharacters(in: CharacterSet(charactersIn: "."))
+                                let (zones, _) = try await ZoneService.shared.getZones()
+                                // Dot-boundary match, longest zone wins. The old
+                                // `hasSuffix(zone.name)` matched `evil-example.com`
+                                // against `example.com`, and the fallback attached the
+                                // hostname to the first zone in the account.
+                                let matchedZone = zones
+                                    .filter { trimmedHost == $0.name.lowercased() || trimmedHost.hasSuffix("." + $0.name.lowercased()) }
+                                    .max(by: { $0.name.count < $1.name.count })
+                                guard let targetZoneId = matchedZone?.id else {
+                                    throw NSError(
+                                        domain: "WorkerRoutes", code: -1,
+                                        userInfo: [NSLocalizedDescriptionKey: String(localized: "This hostname does not belong to any zone in this account.")]
+                                    )
+                                }
+
                                 try await WorkerService.shared.attachWorkerDomain(
                                     accountId: accountId,
                                     scriptName: scriptName,
@@ -248,7 +234,7 @@ struct WorkerAttachDomainSheetView: View {
                                     zoneId: targetZoneId
                                 )
                                 HapticManager.notification(.success)
-                                ToastManager.shared.showSuccess("Domain Attached", icon: "link")
+                                ToastManager.shared.showSuccess("Domain Attached")
                                 onAttached()
                                 dismiss()
                             } catch {

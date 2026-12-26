@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - PagesBuildConfigEditorView
+
 // Apple HIG Compliant Cloudflare Pages Build & Deployment Settings Form
 
 struct PagesBuildConfigEditorView: View {
@@ -8,16 +9,16 @@ struct PagesBuildConfigEditorView: View {
     let project: PagesProject
     @ObservedObject var parentViewModel: PagesProjectDetailViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var buildCommand: String = ""
     @State private var destinationDir: String = ""
     @State private var rootDir: String = ""
     @State private var productionBranch: String = ""
-    
+
     @State private var isSaving = false
     @State private var errorMessage: String?
     @FocusState private var focusedField: String?
-    
+
     init(accountId: String, project: PagesProject, parentViewModel: PagesProjectDetailViewModel) {
         self.accountId = accountId
         self.project = project
@@ -27,81 +28,46 @@ struct PagesBuildConfigEditorView: View {
         _rootDir = State(initialValue: project.buildConfig?.rootDir ?? "")
         _productionBranch = State(initialValue: project.productionBranch ?? "main")
     }
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Build Settings"), footer: Text("Configure build commands and directories executed during automated deployment.")) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Build Command")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("npm run build / hugo / next build", text: $buildCommand)
-                            .keyboardType(.asciiCapable)
-                            .submitLabel(.done)
-                            .font(.body.monospaced())
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .focused($focusedField, equals: "command")
-                    }
-                    .padding(.vertical, 2)
-                    
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Build Output Directory")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("dist / public / .next", text: $destinationDir)
-                            .keyboardType(.asciiCapable)
-                            .submitLabel(.done)
-                            .font(.body.monospaced())
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .focused($focusedField, equals: "output")
-                    }
-                    .padding(.vertical, 2)
-                    
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Root Directory (Optional)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("/", text: $rootDir)
-                            .keyboardType(.asciiCapable)
-                            .submitLabel(.done)
-                            .font(.body.monospaced())
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .focused($focusedField, equals: "root")
-                    }
-                    .padding(.vertical, 2)
+                Section(
+                    header: Text("Build Settings"),
+                    footer: FeatureFooter(
+                        text: "Configure build commands and directories executed during automated deployment."
+                    )
+                ) {
+                    LabeledFormField(
+                        title: "Build Command", text: $buildCommand,
+                        prompt: "npm run build / hugo / next build", keyboard: .asciiCapable, isTechnical: true
+                    )
+                    .submitLabel(.done)
+                    .focused($focusedField, equals: "command")
+                    LabeledFormField(
+                        title: "Build Output Directory", text: $destinationDir,
+                        prompt: "dist / public / .next", keyboard: .asciiCapable, isTechnical: true
+                    )
+                    .submitLabel(.done)
+                    .focused($focusedField, equals: "output")
+                    LabeledFormField(
+                        title: "Root Directory (Optional)", text: $rootDir,
+                        prompt: "/", keyboard: .asciiCapable, isTechnical: true
+                    )
+                    .submitLabel(.done)
+                    .focused($focusedField, equals: "root")
                 }
-                
+
                 Section(header: Text("Source Configuration")) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Production Branch")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        TextField("main / master", text: $productionBranch)
-                            .keyboardType(.asciiCapable)
-                            .submitLabel(.done)
-                            .font(.body)
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .focused($focusedField, equals: "branch")
-                    }
-                    .padding(.vertical, 2)
+                    LabeledFormField(
+                        title: "Production Branch", text: $productionBranch,
+                        prompt: "main / master", keyboard: .asciiCapable, isTechnical: true
+                    )
+                    .submitLabel(.done)
+                    .focused($focusedField, equals: "branch")
                 }
-                
-                if let error = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: error)
-                                .font(.footnote)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Build Configuration")
@@ -121,12 +87,15 @@ struct PagesBuildConfigEditorView: View {
                                 try await PagesService.shared.updatePagesProject(
                                     accountId: accountId,
                                     projectName: project.name,
-                                    buildCommand: buildCommand.isEmpty ? nil : buildCommand,
-                                    destinationDir: destinationDir.isEmpty ? nil : destinationDir,
-                                    rootDir: rootDir.isEmpty ? nil : rootDir,
-                                    productionBranch: productionBranch.isEmpty ? nil : productionBranch
+                                    // Empty strings are sent as-is so clearing a field
+                                    // actually clears it; nil omitted the field and the
+                                    // old value silently survived a "saved" toast.
+                                    buildCommand: buildCommand.trimmingCharacters(in: .whitespaces),
+                                    destinationDir: destinationDir.trimmingCharacters(in: .whitespaces),
+                                    rootDir: rootDir.trimmingCharacters(in: .whitespaces),
+                                    productionBranch: productionBranch.trimmingCharacters(in: .whitespaces)
                                 )
-                                ToastManager.shared.showSuccess("Configuration Saved", icon: "gearshape.fill")
+                                ToastManager.shared.showSuccess("Configuration Saved")
                                 HapticManager.notification(.success)
                                 await parentViewModel.fetchProjectDetails()
                                 dismiss()
@@ -138,7 +107,7 @@ struct PagesBuildConfigEditorView: View {
                         }
                     }
                     .fontWeight(.semibold)
-                    .disabled(isSaving)
+                    .disabled(isSaving || productionBranch.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
             .interactiveDismissDisabled(isSaving)

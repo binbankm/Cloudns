@@ -6,10 +6,16 @@ protocol CloudflareStatusServiceProtocol: Sendable {
 
 final class CloudflareStatusService: CloudflareStatusServiceProtocol {
     static let shared = CloudflareStatusService()
-    
+
     private init() {}
-    
+
     func fetchCloudflareStatus() async throws -> CFStatusSummary {
+        #if DEBUG
+        // Demo mode (screenshots) must not depend on live incidents.
+        if DemoMode.isEnabled {
+            return CFStatusSummary(status: CFOverallStatus(indicator: "none", description: "All Systems Operational"), components: [], incidents: [])
+        }
+        #endif
         guard let url = URL(string: "https://www.cloudflarestatus.com/api/v2/summary.json") else {
             throw APIError.invalidURL
         }

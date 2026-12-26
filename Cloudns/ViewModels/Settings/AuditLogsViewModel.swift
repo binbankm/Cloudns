@@ -1,16 +1,16 @@
+import Combine
 import Foundation
 import SwiftUI
-import Combine
 
 @MainActor
 final class AuditLogsViewModel: BaseLoadableViewModel {
     let accountId: String
     private let auditLogService: AuditLogServiceProtocol
     private let zoneService: ZoneServiceProtocol
-    
+
     @Published var logs: [AuditLog] = []
     @Published var searchText: String = ""
-    
+
     init(
         accountId: String,
         auditLogService: AuditLogServiceProtocol = AuditLogService.shared,
@@ -21,39 +21,43 @@ final class AuditLogsViewModel: BaseLoadableViewModel {
         self.zoneService = zoneService
         super.init()
     }
-    
+
     var filteredLogs: [AuditLog] {
-        if searchText.isEmpty { return logs }
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return logs.filter {
-            $0.displayActionKey.localizedStandardContains(query) ||
-            $0.friendlyResourceTypeKey.localizedStandardContains(query) ||
-            ($0.action?.type?.localizedStandardContains(query) ?? false) ||
-            ($0.action?.info?.localizedStandardContains(query) ?? false) ||
-            ($0.actor?.email?.localizedStandardContains(query) ?? false) ||
-            ($0.actor?.ip?.localizedStandardContains(query) ?? false) ||
-            ($0.resource?.type?.localizedStandardContains(query) ?? false) ||
-            ($0.resource?.id?.localizedStandardContains(query) ?? false) ||
-            ($0.zone?.name?.localizedStandardContains(query) ?? false) ||
-            ($0.metadata?["zone_name"]?.stringValue?.localizedStandardContains(query) ?? false) ||
-            ($0.metadata?["script_name"]?.stringValue?.localizedStandardContains(query) ?? false)
+        if query.isEmpty { return logs }
+        return logs.filter { log in
+            let fields = [
+                log.displayActionKey, log.friendlyResourceTypeKey,
+                log.action?.type, log.action?.info,
+                log.actor?.email, log.actor?.type, log.actor?.ip,
+                log.resource?.type, log.resource?.id,
+                log.zone?.name, log.zone?.id, log.interface
+            ]
+            if fields.contains(where: { $0?.localizedStandardContains(query) ?? false }) {
+                return true
+            }
+            // The summary line is built from metadata (record name, script name, …),
+            // so search those values too instead of two hard-coded keys.
+            return log.metadata?.values.contains {
+                $0.stringValue?.localizedStandardContains(query) ?? false
+            } ?? false
         }
     }
-    
+
     func fetchLogs() async {
         await executeLoadingTask {
             var targetAccountId = self.accountId
             if targetAccountId.isEmpty {
-                let accounts = try? await self.zoneService.getAccounts()
-                let activeEmail = UserDefaults.standard.string(forKey: AppStorageKey.activeAccountEmail) ?? ""
-                targetAccountId = accounts?.first(where: { $0.name == activeEmail || $0.id == activeEmail })?.id ?? accounts?.first?.id ?? ""
+                targetAccountId = await CloudflareAccountSelection.resolveAccountId(using: self.zoneService)
             }
-            
+
             guard !targetAccountId.isEmpty else {
+                // Not an empty log: without an account nothing was ever loaded.
                 self.logs = []
+                self.errorMessage = String(localized: "Active account ID not found")
                 return
             }
-            
+
             self.logs = try await self.auditLogService.getAuditLogs(accountId: targetAccountId)
         }
     }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - AIGatewayView
+
 // Apple HIG Compliant Cloudflare AI Gateway Catalog & Lifecycle Management
 
 struct AIGatewayView: View {
@@ -9,46 +10,51 @@ struct AIGatewayView: View {
     @State private var showingCreateSheet = false
     @State private var gatewayToDelete: AIGateway?
     @State private var showingDeleteAlert = false
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: AIGatewaysViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(
+                summary: "Observability, rate limiting & caching",
+                detail: "AI Gateway provides observability, caching, rate limiting, and fallback for OpenAI, Anthropic, Workers AI, and more."
+            )
             if !viewModel.filteredGateways.isEmpty {
-                Section(header: Text("Configured Gateways (\(viewModel.gateways.count))"), footer: Text("AI Gateway provides observability, caching, rate limiting, and fallback for OpenAI, Anthropic, Workers AI, and more.")) {
+                Section(header: Text("Configured Gateways (\(viewModel.gateways.count))")) {
                     ForEach(viewModel.filteredGateways) { gw in
-                        NavigationLink(destination: AIGatewayDetailView(accountId: viewModel.accountId, gateway: gw)) {
+                        NavigationLink(destination: AIGatewayDetailView(
+                            accountId: viewModel.accountId,
+                            gateway: gw,
+                            onChanged: { await viewModel.fetchGateways() }
+                        )) {
                             gatewayRow(gw)
                         }
                         .contextMenu {
                             Button {
                                 copyToClipboard(gw.id, toast: "Gateway ID Copied")
                             } label: {
-                                Label("Copy Gateway ID", systemImage: "doc.on.doc")
+                                Label("Copy Gateway ID", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 gatewayToDelete = gw
                                 showingDeleteAlert = true
                                 HapticManager.impact(.medium)
                             } label: {
-                                Label("Delete Gateway", systemImage: "trash")
+                                Label("Delete Gateway", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 gatewayToDelete = gw
                                 showingDeleteAlert = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
                         }
                     }
                 }
@@ -68,7 +74,7 @@ struct AIGatewayView: View {
                 Button {
                     showingCreateSheet = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
                 .accessibilityLabel("Create AI Gateway")
             }
@@ -82,7 +88,7 @@ struct AIGatewayView: View {
                 Task {
                     do {
                         try await viewModel.deleteGateway(id: gw.id)
-                        ToastManager.shared.showSuccess("Gateway Deleted", icon: "trash.fill")
+                        ToastManager.shared.showSuccess("Gateway Deleted")
                         HapticManager.notification(.success)
                     } catch {
                         ToastManager.shared.showError("Failed to Delete Gateway")
@@ -102,7 +108,7 @@ struct AIGatewayView: View {
             loadingMessage: "Loading AI Gateways…",
             isEmpty: viewModel.hasFetchedData && viewModel.gateways.isEmpty,
             emptyTitle: "No AI Gateways",
-            emptySystemImage: "brain.head.profile",
+            emptySystemImage: AppSymbol.ai,
             emptyDescription: "Create an AI Gateway to observe, cache, and manage your AI API traffic.",
             emptyActionTitle: "Create Gateway",
             emptyAction: { showingCreateSheet = true },
@@ -117,34 +123,19 @@ struct AIGatewayView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private func gatewayRow(_ gw: AIGateway) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: "brain.head.profile", color: .pink)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(gw.name ?? gw.id)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                Text(gw.id)
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            
-            Spacer()
-            
+        IconListRow(
+            title: Text(verbatim: gw.name ?? gw.id),
+            subtitle: (gw.name != nil && gw.name != gw.id) ? Text(verbatim: gw.id) : nil,
+            systemImage: AppSymbol.ai
+        ) {
             if gw.collectLogs == true {
-                Text("Active")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.green)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.green.opacity(0.12)))
+                Text("Logging Enabled")
+                    .capsuleBadge(.success)
             }
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -153,33 +144,24 @@ struct AIGatewayView: View {
 struct AIGatewayCreateSheetView: View {
     @ObservedObject var viewModel: AIGatewaysViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var gatewayId = ""
     @State private var isCreating = false
     @State private var errorMessage: String?
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Gateway ID"), footer: Text("Unique identifier using letters, numbers, and hyphens (e.g. my-ai-gateway).")) {
-                    TextField("my-ai-gateway", text: $gatewayId)
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
+                Section {
+                    LabeledFormField(
+                        title: "Gateway ID", text: $gatewayId,
+                        prompt: "my-ai-gateway", keyboard: .asciiCapable, isTechnical: true
+                    )
+                } footer: {
+                    FeatureFooter(text: "Unique identifier using letters, numbers, and hyphens (e.g. my-ai-gateway).")
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Create Gateway")
@@ -196,7 +178,7 @@ struct AIGatewayCreateSheetView: View {
                             errorMessage = nil
                             do {
                                 try await viewModel.createGateway(id: gatewayId.trimmingCharacters(in: .whitespaces))
-                                ToastManager.shared.showSuccess("Gateway Created", icon: "brain.head.profile")
+                                ToastManager.shared.showSuccess("Gateway Created")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {

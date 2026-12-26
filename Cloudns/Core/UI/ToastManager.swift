@@ -1,5 +1,5 @@
-import SwiftUI
 import Combine
+import SwiftUI
 
 // MARK: - Apple HIG Toast Item Model
 
@@ -14,10 +14,10 @@ public struct ToastItem: Identifiable, Equatable {
         lhs.id == rhs.id
     }
 
-    public init(
+    init(
         message: LocalizedStringKey,
-        icon: String = "checkmark.circle.fill",
-        iconColor: Color = .green,
+        icon: String = AppSymbol.success,
+        iconColor: Color = StatusTone.success.textColor,
         duration: TimeInterval = 2.0
     ) {
         self.message = message
@@ -36,37 +36,35 @@ public final class ToastManager: ObservableObject {
     @Published public private(set) var currentToast: ToastItem?
     private var dismissTask: Task<Void, Never>?
 
-    private init() { }
+    private init() {}
 
-    /// Presents standard informational toast HUD
-    public func show(
-        _ message: LocalizedStringKey,
-        icon: String = "info.circle.fill",
-        iconColor: Color = .blue,
-        duration: TimeInterval = 2.0
-    ) {
-        let item = ToastItem(message: message, icon: icon, iconColor: iconColor, duration: duration)
+    // Every toast kind has one fixed symbol and color, so a toast reads the same everywhere:
+    // success (green check), error (red), copied (copy symbol), information.
+
+    /// Presents an informational toast.
+    public func show(_ message: LocalizedStringKey, duration: TimeInterval = 2.0) {
+        let item = ToastItem(message: message, icon: AppSymbol.info, iconColor: Color(uiColor: .secondaryLabel), duration: duration)
         present(item)
     }
 
-    /// Presents success toast HUD with haptic feedback
-    public func showSuccess(_ message: LocalizedStringKey, icon: String = "checkmark.circle.fill") {
+    /// Presents a success toast with haptic feedback.
+    public func showSuccess(_ message: LocalizedStringKey) {
         HapticManager.notification(.success)
-        let item = ToastItem(message: message, icon: icon, iconColor: .green, duration: 2.0)
+        let item = ToastItem(message: message, icon: AppSymbol.success, iconColor: StatusTone.success.textColor, duration: 2.0)
         present(item)
     }
 
-    /// Presents copied-to-clipboard toast HUD with haptic feedback
+    /// Presents a copied-to-clipboard toast with haptic feedback.
     public func showCopied(_ message: LocalizedStringKey = "Copied to Clipboard") {
         HapticManager.impact(.light)
-        let item = ToastItem(message: message, icon: "doc.on.doc.fill", iconColor: .blue, duration: 1.8)
+        let item = ToastItem(message: message, icon: AppSymbol.copy, iconColor: Color(uiColor: .secondaryLabel), duration: 1.8)
         present(item)
     }
 
-    /// Presents error toast HUD with haptic feedback
-    public func showError(_ message: LocalizedStringKey, icon: String = "exclamationmark.triangle.fill") {
+    /// Presents an error toast with haptic feedback.
+    public func showError(_ message: LocalizedStringKey) {
         HapticManager.notification(.error)
-        let item = ToastItem(message: message, icon: icon, iconColor: .red, duration: 2.5)
+        let item = ToastItem(message: message, icon: AppSymbol.error, iconColor: StatusTone.error.textColor, duration: 2.5)
         present(item)
     }
 
@@ -103,14 +101,14 @@ public struct ToastOverlay: View {
     @ObservedObject private var toastManager = ToastManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public init() { }
+    public init() {}
 
     public var body: some View {
         Group {
             if let toast = toastManager.currentToast {
                 HStack(spacing: 8) {
                     Image(systemName: toast.icon)
-                        .font(.subheadline.weight(.semibold))
+                        .font(IconStyle.statusFont)
                         .foregroundStyle(toast.iconColor)
 
                     Text(toast.message)

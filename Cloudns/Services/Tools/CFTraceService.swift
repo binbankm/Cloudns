@@ -1,54 +1,41 @@
 import Foundation
 
-/// Protocol defining Cloudflare /cdn-cgi/trace node diagnostics service
+/// Cloudflare `/cdn-cgi/trace` diagnostics for a host.
 protocol CFTraceServiceProtocol: Sendable {
     func getCFTrace(host: String) async throws -> [HTTPHeaderItem]
 }
 
 final class CFTraceService: CFTraceServiceProtocol {
     static let shared = CFTraceService()
-    
-    private let diagnosticSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10.0
-        config.timeoutIntervalForResource = 15.0
-        config.waitsForConnectivity = false
-        config.httpMaximumConnectionsPerHost = 6
-        return URLSession(configuration: config)
-    }()
-    
+
     private init() {}
-    
-    func getCFTrace(host: String = "www.cloudflare.com") async throws -> [HTTPHeaderItem] {
-        let cleanHost = host.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "https://", with: "")
-            .replacingOccurrences(of: "http://", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        
-        guard let url = URL(string: "https://\(cleanHost)/cdn-cgi/trace") else {
-            throw APIError.invalidURL
-        }
-        
-        var request = URLRequest(url: url)
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        
-        let (data, response) = try await diagnosticSession.data(for: request)
-        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode),
+
+    func getCFTrace(host: String) async throws -> [HTTPHeaderItem] {
+        let cleanHost = DiagnosticInput.host(from: host)
+        guard !cleanHost.isEmpty else { throw APIError.invalidURL }
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = cleanHost
+        components.path = "/cdn-cgi/trace"
+        guard let url = components.url else { throw APIError.invalidURL }
+
+        let (data, response) = try await DiagnosticSession.shared.data(from: url)
+        guard let http = response as? HTTPURLResponse, (200 ... 299).contains(http.statusCode),
               let body = String(data: data, encoding: .utf8) else {
             throw APIError.cloudflareError("Failed to fetch /cdn-cgi/trace")
         }
-        
-        var items: [HTTPHeaderItem] = []
-        let lines = body.components(separatedBy: "\n")
-        for line in lines {
+
+        let items = body.components(separatedBy: "\n").compactMap { line -> HTTPHeaderItem? in
             let parts = line.split(separator: "=", maxSplits: 1).map(String.init)
-            if parts.count == 2 {
-                let k = parts[0].trimmingCharacters(in: .whitespaces)
-                let v = parts[1].trimmingCharacters(in: .whitespaces)
-                if !k.isEmpty {
-                    items.append(HTTPHeaderItem(key: k, value: v))
-                }
-            }
+            guard parts.count == 2 else { return nil }
+            let key = parts[0].trimmingCharacters(in: .whitespaces)
+            let value = parts[1].trimmingCharacters(in: .whitespaces)
+            return key.isEmpty ? nil : HTTPHeaderItem(key: key, value: value)
+        }
+        // A host that is not behind Cloudflare answers with a web page, not trace fields;
+        // report that instead of showing an empty result.
+        guard items.contains(where: { $0.key == "colo" }) else {
+            throw APIError.cloudflareError("Failed to fetch /cdn-cgi/trace")
         }
         return items
     }

@@ -1,5 +1,5 @@
-import Foundation
 import CoreLocation
+import Foundation
 
 struct CountryCoordinates {
     static let map: [String: CLLocationCoordinate2D] = [
@@ -60,11 +60,11 @@ struct CountryCoordinates {
         "PK": CLLocationCoordinate2D(latitude: 30.37, longitude: 69.34),
         "BD": CLLocationCoordinate2D(latitude: 23.68, longitude: 90.35)
     ]
-    
+
     static func flag(for countryCode: String) -> String {
         let code = countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard code.count == 2, CountryCoordinates.map[code] != nil else { return "🌐" }
-        
+
         let base: UInt32 = 127397
         var flagStr = ""
         for scalar in code.unicodeScalars {

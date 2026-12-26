@@ -11,7 +11,7 @@ public struct CFQueue: Codable, Identifiable, Equatable, Sendable {
     public let settings: CFQueueSettings?
     public let producers: [CFQueueProducer]?
     public let consumers: [CFQueueConsumer]?
-    
+
     enum CodingKeys: String, CodingKey {
         case queueId = "queue_id"
         case queueName = "queue_name"
@@ -19,7 +19,7 @@ public struct CFQueue: Codable, Identifiable, Equatable, Sendable {
         case modifiedOn = "modified_on"
         case settings, producers, consumers
     }
-    
+
     public init(queueId: String?, queueName: String, createdOn: String? = nil, modifiedOn: String? = nil, settings: CFQueueSettings? = nil, producers: [CFQueueProducer]? = nil, consumers: [CFQueueConsumer]? = nil) {
         self.queueId = queueId
         self.queueName = queueName
@@ -29,14 +29,13 @@ public struct CFQueue: Codable, Identifiable, Equatable, Sendable {
         self.producers = producers
         self.consumers = consumers
     }
-    
 }
 
 public struct CFQueueSettings: Codable, Equatable, Sendable {
     public let deliveryDelay: Int?
     public let messageRetentionPeriod: Int?
     public let deliveryPaused: Bool?
-    
+
     enum CodingKeys: String, CodingKey {
         case deliveryDelay = "delivery_delay"
         case messageRetentionPeriod = "message_retention_period"
@@ -52,17 +51,61 @@ public struct CFQueueProducer: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct CFQueueConsumer: Codable, Equatable, Identifiable, Sendable {
-    public var id: String { scriptName ?? "\(service ?? "")-\(environment ?? "")" }
+    public var id: String { consumerId ?? scriptName ?? type ?? "consumer" }
+    public let consumerId: String?
+    /// `worker`, `http_pull`, or a type this build does not edit (shown read-only).
+    public let type: String?
+    public let scriptName: String?
+    public let queueName: String?
+    public let createdOn: String?
+    /// Empty in API responses when unset; decoded as `nil`.
+    public let deadLetterQueue: String?
+    public let settings: CFQueueConsumerSettings?
+    /// Legacy fields older responses carried; kept so nothing breaks if they reappear.
     public let service: String?
     public let environment: String?
-    public let scriptName: String?
-    public let settings: CFQueueConsumerSettings?
-    
+
     enum CodingKeys: String, CodingKey {
-        case service, environment
+        case consumerId = "consumer_id"
+        case type
         case scriptName = "script_name"
-        case settings
+        case queueName = "queue_name"
+        case createdOn = "created_on"
+        case deadLetterQueue = "dead_letter_queue"
+        case settings, service, environment
     }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        consumerId = try container.decodeIfPresent(String.self, forKey: .consumerId)
+        type = try container.decodeIfPresent(String.self, forKey: .type)
+        scriptName = try container.decodeIfPresent(String.self, forKey: .scriptName)
+        queueName = try container.decodeIfPresent(String.self, forKey: .queueName)
+        createdOn = try container.decodeIfPresent(String.self, forKey: .createdOn)
+        let deadLetter = try container.decodeIfPresent(String.self, forKey: .deadLetterQueue)
+        deadLetterQueue = (deadLetter?.isEmpty ?? true) ? nil : deadLetter
+        settings = try container.decodeIfPresent(CFQueueConsumerSettings.self, forKey: .settings)
+        service = try container.decodeIfPresent(String.self, forKey: .service)
+        environment = try container.decodeIfPresent(String.self, forKey: .environment)
+    }
+
+    public init(
+        consumerId: String? = nil, type: String? = nil, scriptName: String? = nil,
+        queueName: String? = nil, createdOn: String? = nil, deadLetterQueue: String? = nil,
+        settings: CFQueueConsumerSettings? = nil, service: String? = nil, environment: String? = nil
+    ) {
+        self.consumerId = consumerId
+        self.type = type
+        self.scriptName = scriptName
+        self.queueName = queueName
+        self.createdOn = createdOn
+        self.deadLetterQueue = (deadLetterQueue?.isEmpty ?? true) ? nil : deadLetterQueue
+        self.settings = settings
+        self.service = service
+        self.environment = environment
+    }
+
+    public var isEditableType: Bool { type == "worker" || type == "http_pull" }
 }
 
 public struct CFQueueConsumerSettings: Codable, Equatable, Sendable {
@@ -71,50 +114,30 @@ public struct CFQueueConsumerSettings: Codable, Equatable, Sendable {
     public let maxRetries: Int?
     public let maxWaitTimeMs: Int?
     public let retryDelay: Int?
-    
+    public let maxConcurrency: Int?
+    public let visibilityTimeoutMs: Int?
+
     enum CodingKeys: String, CodingKey {
         case batchSize = "batch_size"
         case maxBatchTimeout = "max_batch_timeout"
         case maxRetries = "max_retries"
         case maxWaitTimeMs = "max_wait_time_ms"
         case retryDelay = "retry_delay"
+        case maxConcurrency = "max_concurrency"
+        case visibilityTimeoutMs = "visibility_timeout_ms"
     }
-}
 
-public struct CFQueueCreate: Codable, Sendable {
-    public let queueName: String
-    enum CodingKeys: String, CodingKey {
-        case queueName = "queue_name"
-    }
-    public init(queueName: String) { self.queueName = queueName }
-}
-
-public struct CFQueueUpdate: Codable, Sendable {
-    public let queueName: String?
-    public let deliveryDelay: Int?
-    public let messageRetentionPeriod: Int?
-    public let deliveryPaused: Bool?
-    
-    enum CodingKeys: String, CodingKey {
-        case queueName = "queue_name"
-        case deliveryDelay = "delivery_delay"
-        case messageRetentionPeriod = "message_retention_period"
-        case deliveryPaused = "delivery_paused"
-    }
-    public init(queueName: String? = nil, deliveryDelay: Int? = nil, messageRetentionPeriod: Int? = nil, deliveryPaused: Bool? = nil) {
-        self.queueName = queueName
-        self.deliveryDelay = deliveryDelay
-        self.messageRetentionPeriod = messageRetentionPeriod
-        self.deliveryPaused = deliveryPaused
-    }
-}
-
-public struct CFQueuePurge: Codable, Sendable {
-    public let deleteMessagesPermanently: Bool
-    enum CodingKeys: String, CodingKey {
-        case deleteMessagesPermanently = "delete_messages_permanently"
-    }
-    public init(deleteMessagesPermanently: Bool = true) {
-        self.deleteMessagesPermanently = deleteMessagesPermanently
+    public init(
+        batchSize: Int? = nil, maxBatchTimeout: Int? = nil, maxRetries: Int? = nil,
+        maxWaitTimeMs: Int? = nil, retryDelay: Int? = nil, maxConcurrency: Int? = nil,
+        visibilityTimeoutMs: Int? = nil
+    ) {
+        self.batchSize = batchSize
+        self.maxBatchTimeout = maxBatchTimeout
+        self.maxRetries = maxRetries
+        self.maxWaitTimeMs = maxWaitTimeMs
+        self.retryDelay = retryDelay
+        self.maxConcurrency = maxConcurrency
+        self.visibilityTimeoutMs = visibilityTimeoutMs
     }
 }

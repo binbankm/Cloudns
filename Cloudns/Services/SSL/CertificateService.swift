@@ -7,18 +7,25 @@ protocol CertificateServiceProtocol: Sendable {
         alwaysUseHTTPS: Bool,
         automaticHTTPSRewrites: Bool,
         minTLSVersion: String,
-        tls13: Bool,
+        tls13: TLS13Mode,
         opportunisticEncryption: Bool,
         opportunisticOnion: Bool,
         hsts: (enabled: Bool, maxAge: Int, subdomains: Bool, nosniff: Bool, preload: Bool)
     )
-    func updateSSLMode(zoneId: String, mode: String) async throws
-    func updateAlwaysUseHTTPS(zoneId: String, isOn: Bool) async throws
-    func updateAutomaticHTTPSRewrites(zoneId: String, isOn: Bool) async throws
-    func updateMinTLSVersion(zoneId: String, version: String) async throws
-    func updateTLS13(zoneId: String, isOn: Bool) async throws
-    func updateOpportunisticEncryption(zoneId: String, isOn: Bool) async throws
-    func updateOpportunisticOnion(zoneId: String, isOn: Bool) async throws
+    @discardableResult
+    func updateSSLMode(zoneId: String, mode: String) async throws -> String
+    @discardableResult
+    func updateAlwaysUseHTTPS(zoneId: String, isOn: Bool) async throws -> Bool
+    @discardableResult
+    func updateAutomaticHTTPSRewrites(zoneId: String, isOn: Bool) async throws -> Bool
+    @discardableResult
+    func updateMinTLSVersion(zoneId: String, version: String) async throws -> String
+    @discardableResult
+    func updateTLS13(zoneId: String, mode: TLS13Mode) async throws -> TLS13Mode
+    @discardableResult
+    func updateOpportunisticEncryption(zoneId: String, isOn: Bool) async throws -> Bool
+    @discardableResult
+    func updateOpportunisticOnion(zoneId: String, isOn: Bool) async throws -> Bool
     func updateHSTS(zoneId: String, enabled: Bool, maxAge: Int, subdomains: Bool, nosniff: Bool, preload: Bool) async throws
     func getCertificates(zoneId: String) async throws -> [CertificatePack]
     func getUniversalSSLSetting(zoneId: String) async throws -> Bool
@@ -26,31 +33,30 @@ protocol CertificateServiceProtocol: Sendable {
     func deleteCertificatePack(zoneId: String, packId: String) async throws
     func fetchCustomCertificates(zoneId: String) async throws -> [CustomCertificate]
     func deleteCustomCertificate(zoneId: String, certificateId: String) async throws
+    func uploadCustomCertificate(zoneId: String, draft: CustomCertificateUploadDraft) async throws
 }
 
 /// Concrete domain service for Cloudflare SSL/TLS and edge certificates
 final class CertificateService: CertificateServiceProtocol {
     static let shared = CertificateService()
-    
+
     private let client = HTTPNetworkClient.shared
     private let factory = AuthenticatedRequestFactory.shared
-    
+
     private init() {}
-    
+
     // MARK: - SSL Settings
-    
+
     func getSSLSettings(zoneId: String) async throws -> (
         sslMode: String,
         alwaysUseHTTPS: Bool,
         automaticHTTPSRewrites: Bool,
         minTLSVersion: String,
-        tls13: Bool,
+        tls13: TLS13Mode,
         opportunisticEncryption: Bool,
         opportunisticOnion: Bool,
         hsts: (enabled: Bool, maxAge: Int, subdomains: Bool, nosniff: Bool, preload: Bool)
     ) {
-        let allSettings = (try? await fetchZoneSettings(zoneId: zoneId)) ?? []
-        
         var s: ZoneSetting?
         var h: ZoneSetting?
         var r: ZoneSetting?
@@ -59,26 +65,18 @@ final class CertificateService: CertificateServiceProtocol {
         var oe: ZoneSetting?
         var oo: ZoneSetting?
         var sh: ZoneSetting?
-        
-        if !allSettings.isEmpty {
-            s = allSettings.first(where: { $0.id == "ssl" })
-            h = allSettings.first(where: { $0.id == "always_use_https" })
-            r = allSettings.first(where: { $0.id == "automatic_https_rewrites" })
-            mt = allSettings.first(where: { $0.id == "min_tls_version" })
-            t = allSettings.first(where: { $0.id == "tls_1_3" })
-            oe = allSettings.first(where: { $0.id == "opportunistic_encryption" })
-            oo = allSettings.first(where: { $0.id == "opportunistic_onion" })
-            sh = allSettings.first(where: { $0.id == "security_header" })
-        } else {
-            async let ssl = try? getSetting(zoneId: zoneId, settingName: "ssl")
-            async let https = try? getSetting(zoneId: zoneId, settingName: "always_use_https")
-            async let rewrites = try? getSetting(zoneId: zoneId, settingName: "automatic_https_rewrites")
-            async let minTLS = try? getSetting(zoneId: zoneId, settingName: "min_tls_version")
-            async let tls13 = try? getSetting(zoneId: zoneId, settingName: "tls_1_3")
-            async let oppEnc = try? getSetting(zoneId: zoneId, settingName: "opportunistic_encryption")
-            async let oppOnion = try? getSetting(zoneId: zoneId, settingName: "opportunistic_onion")
-            async let hsts = try? getSetting(zoneId: zoneId, settingName: "security_header")
-            
+
+        // Each setting is read individually: bulk `GET /zones/{id}/settings` is deprecated.
+        do {
+            async let ssl = ZoneSettingReader.read(zoneId: zoneId, "ssl")
+            async let https = ZoneSettingReader.read(zoneId: zoneId, "always_use_https")
+            async let rewrites = ZoneSettingReader.read(zoneId: zoneId, "automatic_https_rewrites")
+            async let minTLS = ZoneSettingReader.read(zoneId: zoneId, "min_tls_version")
+            async let tls13 = ZoneSettingReader.read(zoneId: zoneId, "tls_1_3")
+            async let oppEnc = ZoneSettingReader.read(zoneId: zoneId, "opportunistic_encryption")
+            async let oppOnion = ZoneSettingReader.read(zoneId: zoneId, "opportunistic_onion")
+            async let hsts = ZoneSettingReader.read(zoneId: zoneId, "security_header")
+
             let (sslRes, httpsRes, rewritesRes, minTLSRes, tls13Res, oppEncRes, oppOnionRes, hstsRes) = await (ssl, https, rewrites, minTLS, tls13, oppEnc, oppOnion, hsts)
             s = sslRes
             h = httpsRes
@@ -88,14 +86,15 @@ final class CertificateService: CertificateServiceProtocol {
             oe = oppEncRes
             oo = oppOnionRes
             sh = hstsRes
+            try ZoneSettingReader.requireAny([sslRes, httpsRes, rewritesRes, minTLSRes, tls13Res, oppEncRes, oppOnionRes, hstsRes])
         }
-        
+
         var hstsEnabled = false
         var hstsMaxAge = 2592000
         var hstsSubdomains = false
         var hstsNoSniff = false
         var hstsPreload = false
-        
+
         if let hstsVal = sh?.value.securityHeaderValue?.strict_transport_security {
             hstsEnabled = hstsVal.enabled
             hstsMaxAge = hstsVal.max_age
@@ -103,47 +102,61 @@ final class CertificateService: CertificateServiceProtocol {
             hstsNoSniff = hstsVal.nosniff
             hstsPreload = hstsVal.preload ?? false
         }
-        
+
         return (
             sslMode: s?.value.stringValue ?? "off",
             alwaysUseHTTPS: h?.value.boolValue ?? false,
             automaticHTTPSRewrites: r?.value.boolValue ?? false,
             minTLSVersion: mt?.value.stringValue ?? "1.0",
-            tls13: t?.value.boolValue ?? false,
+            tls13: TLS13Mode(apiValue: t?.value.stringValue),
             opportunisticEncryption: oe?.value.boolValue ?? false,
             opportunisticOnion: oo?.value.boolValue ?? false,
             hsts: (enabled: hstsEnabled, maxAge: hstsMaxAge, subdomains: hstsSubdomains, nosniff: hstsNoSniff, preload: hstsPreload)
         )
     }
-    
-    func updateSSLMode(zoneId: String, mode: String) async throws {
-        _ = try await updateSetting(zoneId: zoneId, settingName: "ssl", value: mode)
+
+    @discardableResult
+    func updateSSLMode(zoneId: String, mode: String) async throws -> String {
+        // Return what Cloudflare actually stored, not what was sent.
+        try await updateSetting(zoneId: zoneId, settingName: "ssl", value: mode).value.stringValue ?? mode
     }
-    
-    func updateAlwaysUseHTTPS(zoneId: String, isOn: Bool) async throws {
-        _ = try await updateSetting(zoneId: zoneId, settingName: "always_use_https", value: isOn ? "on" : "off")
+
+    @discardableResult
+    func updateAlwaysUseHTTPS(zoneId: String, isOn: Bool) async throws -> Bool {
+        // Return what Cloudflare actually stored, not what was sent.
+        try await updateSetting(zoneId: zoneId, settingName: "always_use_https", value: isOn ? "on" : "off").value.boolValue
     }
-    
-    func updateAutomaticHTTPSRewrites(zoneId: String, isOn: Bool) async throws {
-        _ = try await updateSetting(zoneId: zoneId, settingName: "automatic_https_rewrites", value: isOn ? "on" : "off")
+
+    @discardableResult
+    func updateAutomaticHTTPSRewrites(zoneId: String, isOn: Bool) async throws -> Bool {
+        // Return what Cloudflare actually stored, not what was sent.
+        try await updateSetting(zoneId: zoneId, settingName: "automatic_https_rewrites", value: isOn ? "on" : "off").value.boolValue
     }
-    
-    func updateMinTLSVersion(zoneId: String, version: String) async throws {
-        _ = try await updateSetting(zoneId: zoneId, settingName: "min_tls_version", value: version)
+
+    @discardableResult
+    func updateMinTLSVersion(zoneId: String, version: String) async throws -> String {
+        // Return what Cloudflare actually stored, not what was sent.
+        try await updateSetting(zoneId: zoneId, settingName: "min_tls_version", value: version).value.stringValue ?? version
     }
-    
-    func updateTLS13(zoneId: String, isOn: Bool) async throws {
-        _ = try await updateSetting(zoneId: zoneId, settingName: "tls_1_3", value: isOn ? "on" : "off")
+
+    @discardableResult
+    func updateTLS13(zoneId: String, mode: TLS13Mode) async throws -> TLS13Mode {
+        // Return what Cloudflare actually stored (on / off / zrt), not what was sent.
+        TLS13Mode(apiValue: try await updateSetting(zoneId: zoneId, settingName: "tls_1_3", value: mode.rawValue).value.stringValue)
     }
-    
-    func updateOpportunisticEncryption(zoneId: String, isOn: Bool) async throws {
-        _ = try await updateSetting(zoneId: zoneId, settingName: "opportunistic_encryption", value: isOn ? "on" : "off")
+
+    @discardableResult
+    func updateOpportunisticEncryption(zoneId: String, isOn: Bool) async throws -> Bool {
+        // Return what Cloudflare actually stored, not what was sent.
+        try await updateSetting(zoneId: zoneId, settingName: "opportunistic_encryption", value: isOn ? "on" : "off").value.boolValue
     }
-    
-    func updateOpportunisticOnion(zoneId: String, isOn: Bool) async throws {
-        _ = try await updateSetting(zoneId: zoneId, settingName: "opportunistic_onion", value: isOn ? "on" : "off")
+
+    @discardableResult
+    func updateOpportunisticOnion(zoneId: String, isOn: Bool) async throws -> Bool {
+        // Return what Cloudflare actually stored, not what was sent.
+        try await updateSetting(zoneId: zoneId, settingName: "opportunistic_onion", value: isOn ? "on" : "off").value.boolValue
     }
-    
+
     func updateHSTS(zoneId: String, enabled: Bool, maxAge: Int, subdomains: Bool, nosniff: Bool, preload: Bool) async throws {
         let payload: [String: Any] = [
             "value": [
@@ -163,15 +176,14 @@ final class CertificateService: CertificateServiceProtocol {
             throw APIError.cloudflareError("Failed to update HSTS settings.")
         }
     }
-    
+
     // MARK: - Edge Certificates
-    
+
     func getCertificates(zoneId: String) async throws -> [CertificatePack] {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/ssl/certificate_packs")
-        let (certs, _): ([CertificatePack]?, ResultInfo?) = try await client.performRequest(request)
-        return certs ?? []
+        let certs: [CertificatePack] = try await PaginatedFetch.allPages(path: "zones/\(zoneId)/ssl/certificate_packs", perPage: 50)
+        return certs
     }
-    
+
     func getUniversalSSLSetting(zoneId: String) async throws -> Bool {
         let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/ssl/universal/settings")
         struct UniversalSSLSettingResult: Codable {
@@ -183,7 +195,7 @@ final class CertificateService: CertificateServiceProtocol {
         }
         return enabled
     }
-    
+
     func updateUniversalSSL(zoneId: String, enabled: Bool) async throws {
         let payload = ["enabled": enabled]
         let data = try JSONSerialization.data(withJSONObject: payload)
@@ -193,46 +205,41 @@ final class CertificateService: CertificateServiceProtocol {
         }
         let (_, _): (UniversalSSLSettingResult?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func deleteCertificatePack(zoneId: String, packId: String) async throws {
         let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/ssl/certificate_packs/\(packId)", method: "DELETE")
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
     func fetchCustomCertificates(zoneId: String) async throws -> [CustomCertificate] {
         let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/custom_certificates")
         let (certs, _): ([CustomCertificate]?, ResultInfo?) = try await client.performRequest(request)
         return certs ?? []
     }
-    
+
     func deleteCustomCertificate(zoneId: String, certificateId: String) async throws {
         let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/custom_certificates/\(certificateId)", method: "DELETE")
         struct Res: Codable { let id: String? }
         let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
     }
-    
+
+    func uploadCustomCertificate(zoneId: String, draft: CustomCertificateUploadDraft) async throws {
+        let data = try JSONSerialization.data(withJSONObject: draft.payload)
+        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/custom_certificates", method: "POST", body: data)
+        struct Res: Codable { let id: String? }
+        let (_, _): (Res?, ResultInfo?) = try await client.performRequest(request)
+    }
+
     // MARK: - Generic Setting Helpers
-    
-    private func fetchZoneSettings(zoneId: String) async throws -> [ZoneSetting] {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/settings")
-        let (settings, _): ([ZoneSetting]?, ResultInfo?) = try await client.performRequest(request)
-        return settings ?? []
-    }
-    
-    private func getSetting(zoneId: String, settingName: String) async throws -> ZoneSetting? {
-        let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/settings/\(settingName)")
-        let (setting, _): (ZoneSetting?, ResultInfo?) = try await client.performRequest(request)
-        return setting
-    }
-    
+
     private func updateSetting(zoneId: String, settingName: String, value: Any) async throws -> ZoneSetting {
         let payload = ["value": value]
         let data = try JSONSerialization.data(withJSONObject: payload)
         let request = try factory.createAuthenticatedRequest(path: "zones/\(zoneId)/settings/\(settingName)", method: "PATCH", body: data)
         let (setting, _): (ZoneSetting?, ResultInfo?) = try await client.performRequest(request)
         guard let s = setting else {
-            throw APIError.cloudflareError("Failed to update \(settingName).")
+            throw APIError.cloudflareError(String(localized: "Failed to update \(settingName)."))
         }
         return s
     }

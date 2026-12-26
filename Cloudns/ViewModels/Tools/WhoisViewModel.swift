@@ -1,27 +1,24 @@
-import Foundation
-import SwiftUI
 import Combine
+import Foundation
 
 @MainActor
 final class WhoisViewModel: BaseLoadableViewModel {
     @Published var domainInput = ""
     @Published var info: WhoisInfo?
-    
-    private let whoisService: WhoisServiceProtocol
-    
-    init(whoisService: WhoisServiceProtocol = WhoisService.shared) {
-        self.whoisService = whoisService
+
+    private let service: WhoisServiceProtocol
+
+    init(service: WhoisServiceProtocol = WhoisService.shared) {
+        self.service = service
         super.init()
     }
-    
+
     func performLookup() async {
-        let trimmed = domainInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let domain = domainInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !domain.isEmpty else { return }
         info = nil
-        
         await executeLoadingTask {
-            self.info = try await self.whoisService.lookup(domain: trimmed)
-            self.hasFetchedData = true
+            self.info = try await self.service.lookup(domain: domain)
         }
     }
 }

@@ -2,9 +2,11 @@ import Foundation
 import SwiftUI
 
 // MARK: - R2BucketSettingsView
+
 // Apple HIG Compliant Cloudflare R2 Bucket Configuration, Managed Domains & CORS Rules
 
 struct R2BucketSettingsView: View {
+    @Environment(\.themeAccent) private var themeAccent
     let accountId: String
     let bucketName: String
     @StateObject private var viewModel: R2BucketSettingsViewModel
@@ -13,92 +15,56 @@ struct R2BucketSettingsView: View {
     @State private var corsIndexToDelete: Int?
     @State private var showingDeleteDomainConfirm = false
     @State private var showingDeleteCORSConfirm = false
-    
+    @State private var showingAttachDomainSheet = false
+    @State private var domainToEdit: R2CustomDomain?
+    @State private var lifecycleEditingIndex: Int?
+    @State private var showingLifecycleEditor = false
+
     init(accountId: String, bucketName: String) {
         self.accountId = accountId
         self.bucketName = bucketName
         _viewModel = StateObject(wrappedValue: R2BucketSettingsViewModel(accountId: accountId, bucketName: bucketName))
     }
-    
+
     var body: some View {
         List {
+            Section {
+                ResourceHeaderCard(systemImage: AppSymbol.r2, title: bucketName)
+                    .cardListRow()
+            }
             if viewModel.hasFetchedData {
                 // MARK: - r2.dev Managed Domain
+
                 Section {
-                    Toggle("Enable r2.dev Subdomain", isOn: Binding(
-                        get: { viewModel.isManagedDomainEnabled },
-                        set: { newValue in
-                            Task { await viewModel.toggleManagedDomain(enabled: newValue) }
-                        }
-                    ))
-                    
+                    FeatureToggleRow(
+                        title: "Enable r2.dev Subdomain", icon: AppSymbol.domain, settingId: nil,
+                        isOn: viewModel.isManagedDomainEnabled,
+                        isReady: !viewModel.failedSections.contains(.managedDomain)
+                    ) { newValue in
+                        Task { await viewModel.toggleManagedDomain(enabled: newValue) }
+                    }
+                    if viewModel.failedSections.contains(.managedDomain) {
+                        SectionLoadFailedRow()
+                    }
+
                     if viewModel.isManagedDomainEnabled, let domain = viewModel.managedDomain?.domain {
-                        HStack {
-                            Text("Public URL")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text("https://\(domain)")
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.blue)
-                        }
+                        LabeledValueRow(title: "Public URL", value: "https://\(domain)", isTechnical: true)
                     }
                 } header: {
                     Text("Public Access (r2.dev)")
                 } footer: {
-                    Text("Allows public read access to objects in this bucket using a Cloudflare-managed r2.dev subdomain.")
+                    FeatureFooter(text: "Allows public read access to objects in this bucket using a Cloudflare-managed r2.dev subdomain.")
                 }
-                
-                // MARK: - Custom Domains
-                Section {
-                    if viewModel.customDomains.isEmpty {
-                        Text("No custom domains connected.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(viewModel.customDomains) { domain in
-                            customDomainRow(domain)
-                                .contextMenu {
-                                    Button {
-                                        copyToClipboard(domain.domain, toast: "Domain Copied")
-                                    } label: {
-                                        Label("Copy Domain", systemImage: "doc.on.doc")
-                                    }
-                                    
-                                    Divider()
-                                    
-                                    Button(role: .destructive) {
-                                        domainToDelete = domain
-                                        showingDeleteDomainConfirm = true
-                                        HapticManager.impact(.medium)
-                                    } label: {
-                                        Label("Delete Custom Domain", systemImage: "trash")
-                                    }
-                                }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
-                                        domainToDelete = domain
-                                        showingDeleteDomainConfirm = true
-                                        HapticManager.impact(.medium)
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
-                                    }
-                                    .tint(.red)
-                                }
-                        }
-                    }
-                } header: {
-                    Text("Connected Custom Domains (\(viewModel.customDomains.count))")
-                } footer: {
-                    Text("Custom domains configured for public bucket access.")
-                }
-                
+
+                customDomainsSection
+
                 // MARK: - CORS Rules
+
                 Section {
-                    if viewModel.corsRules.isEmpty {
-                        Text("No CORS rules configured.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                    if viewModel.failedSections.contains(.cors) {
+                        SectionLoadFailedRow()
+                    } else if viewModel.corsRules.isEmpty {
+                        InlineEmptyRow("No CORS rules configured.")
                     } else {
                         ForEach(Array(viewModel.corsRules.enumerated()), id: \.offset) { index, rule in
                             corsRuleRow(rule)
@@ -108,26 +74,27 @@ struct R2BucketSettingsView: View {
                                         showingDeleteCORSConfirm = true
                                         HapticManager.impact(.medium)
                                     } label: {
-                                        Label("Delete CORS Rule", systemImage: "trash")
+                                        Label("Delete CORS Rule", systemImage: AppSymbol.delete)
                                     }
                                 }
                                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                    Button(role: .destructive) {
+                                    ConfirmDeleteSwipeButton {
                                         corsIndexToDelete = index
                                         showingDeleteCORSConfirm = true
                                         HapticManager.impact(.medium)
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
                                     }
-                                    .tint(.red)
                                 }
                         }
                     }
                 } header: {
                     Text("CORS Rules (\(viewModel.corsRules.count))")
                 } footer: {
-                    Text("Cross-Origin Resource Sharing rules for browser requests.")
+                    FeatureFooter(text: "Cross-Origin Resource Sharing rules for browser requests.")
                 }
+
+                // MARK: - Lifecycle Rules
+
+                R2LifecycleSection(viewModel: viewModel, editingIndex: $lifecycleEditingIndex, showingEditor: $showingLifecycleEditor)
             }
         }
         .listStyle(.insetGrouped)
@@ -140,13 +107,23 @@ struct R2BucketSettingsView: View {
         .sheet(isPresented: $showingAddCORSSheet) {
             AddCORSRuleSheetView(viewModel: viewModel)
         }
+        .sheet(isPresented: $showingAttachDomainSheet) {
+            R2AttachDomainSheet(viewModel: viewModel)
+        }
+        .sheet(item: $domainToEdit) { domain in
+            R2EditDomainSheet(viewModel: viewModel, domain: domain)
+        }
+        .sheet(isPresented: $showingLifecycleEditor) {
+            R2LifecycleRuleSheet(viewModel: viewModel, index: lifecycleEditingIndex)
+        }
         .confirmationDialog("Delete Custom Domain", isPresented: $showingDeleteDomainConfirm, titleVisibility: .visible) {
             if let domain = domainToDelete {
                 Button("Delete '\(domain.domain)'", role: .destructive) {
                     Task {
-                        await viewModel.deleteCustomDomain(domain: domain.domain)
-                        ToastManager.shared.showSuccess("Custom Domain Deleted", icon: "trash.fill")
-                        HapticManager.notification(.success)
+                        if await viewModel.succeeded({ await viewModel.deleteCustomDomain(domain: domain.domain) }) {
+                            ToastManager.shared.showSuccess("Custom Domain Deleted")
+                            HapticManager.notification(.success)
+                        }
                         domainToDelete = nil
                     }
                 }
@@ -161,9 +138,10 @@ struct R2BucketSettingsView: View {
             if let idx = corsIndexToDelete {
                 Button("Delete CORS Rule", role: .destructive) {
                     Task {
-                        await viewModel.deleteCORSRule(at: idx)
-                        ToastManager.shared.showSuccess("CORS Rule Deleted", icon: "trash.fill")
-                        HapticManager.notification(.success)
+                        if await viewModel.succeeded({ await viewModel.deleteCORSRule(at: idx) }) {
+                            ToastManager.shared.showSuccess("CORS Rule Deleted")
+                            HapticManager.notification(.success)
+                        }
                         corsIndexToDelete = nil
                     }
                 }
@@ -179,9 +157,11 @@ struct R2BucketSettingsView: View {
                 Button {
                     showingAddCORSSheet = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
                 .accessibilityLabel("Add CORS Rule")
+                // Saving replaces the whole CORS list, so it waits until the current list is known.
+                .disabled(!viewModel.hasFetchedData || viewModel.failedSections.contains(.cors))
             }
         }
         .refreshable {
@@ -193,66 +173,103 @@ struct R2BucketSettingsView: View {
             }
         }
     }
-    
+
+    @ViewBuilder
+    private var customDomainsSection: some View {
+        // MARK: - Custom Domains
+
+        Section {
+            if viewModel.failedSections.contains(.customDomains) {
+                SectionLoadFailedRow()
+            } else if viewModel.customDomains.isEmpty {
+                InlineEmptyRow("No custom domains connected.")
+            } else {
+                ForEach(viewModel.customDomains) { domain in
+                    customDomainRow(domain)
+                        .contextMenu {
+                            Button {
+                                copyToClipboard(domain.domain, toast: "Domain Copied")
+                            } label: {
+                                Label("Copy Domain", systemImage: AppSymbol.copy)
+                            }
+
+                            Button {
+                                domainToEdit = domain
+                            } label: {
+                                Label("Edit Custom Domain", systemImage: AppSymbol.edit)
+                            }
+
+                            Divider()
+
+                            Button(role: .destructive) {
+                                domainToDelete = domain
+                                showingDeleteDomainConfirm = true
+                                HapticManager.impact(.medium)
+                            } label: {
+                                Label("Delete Custom Domain", systemImage: AppSymbol.delete)
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                            ConfirmDeleteSwipeButton {
+                                domainToDelete = domain
+                                showingDeleteDomainConfirm = true
+                                HapticManager.impact(.medium)
+                            }
+                            Button {
+                                domainToEdit = domain
+                            } label: {
+                                Label("Edit", systemImage: AppSymbol.edit)
+                            }
+                            .tint(themeAccent)
+                        }
+                }
+            }
+            FeatureButtonRow(title: "Connect Custom Domain", icon: AppSymbol.add, trailing: { RowChevron() }) {
+                showingAttachDomainSheet = true
+            }
+        } header: {
+            Text("Connected Custom Domains (\(viewModel.customDomains.count))")
+        } footer: {
+            FeatureFooter(text: "Custom domains configured for public bucket access.")
+        }
+    }
+
     @ViewBuilder
     private func customDomainRow(_ domain: R2CustomDomain) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: "globe", color: .blue)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(domain.domain)
-                    .font(.body)
-                    .foregroundStyle(.primary)
-                
-                HStack(spacing: 8) {
-                    let isActive = domain.status?.lowercased() == "active"
-                    Text((domain.status ?? "Active").capitalized)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(isActive ? .green : .orange)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill((isActive ? Color.green : Color.orange).opacity(0.12)))
-                    
-                    if let zone = domain.zoneId {
-                        Text("• \(zone)")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+        IconListRow(
+            title: Text(verbatim: domain.domain),
+            subtitle: (domain.zoneName ?? domain.zoneId).map { Text(verbatim: $0) },
+            systemImage: AppSymbol.domain,
+            isActive: domain.status?.lowercased() == "active"
+        ) {
+            if let status = domain.status, !status.isEmpty {
+                APIValueLabel.text(status)
+                    .capsuleBadge(status.lowercased() == "active" ? .success : .warning)
+            } else {
+                Text("Unknown").capsuleBadge(.neutral)
             }
-            
-            Spacer()
         }
-        .padding(.vertical, 2)
     }
-    
+
     @ViewBuilder
     private func corsRuleRow(_ rule: R2CORSRule) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                Text("Origins: \(rule.allowedOrigins.joined(separator: ", "))")
-                    .font(.body.weight(.semibold))
-                Spacer()
-                if let maxAge = rule.maxAgeSeconds {
-                    Text("\(maxAge)s")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            
-            HStack {
-                Text("Methods: \(rule.allowedMethods.joined(separator: ", "))")
-                    .font(.caption.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            
-            if let headers = rule.allowedHeaders, !headers.isEmpty {
-                Text("Headers: \(headers.joined(separator: ", "))")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
+        IconListRow(
+            title: Text("Origins: \(rule.allowedOrigins.joined(separator: ", "))"),
+            subtitle: corsSubtitle(rule),
+            systemImage: AppSymbol.headers
+        ) {
+            if let maxAge = rule.maxAgeSeconds {
+                Text(verbatim: "\(maxAge)s").capsuleBadge(.neutral)
             }
         }
-        .padding(.vertical, 2)
+    }
+
+    private func corsSubtitle(_ rule: R2CORSRule) -> Text {
+        var text = Text("Methods: \(rule.allowedMethods.joined(separator: ", "))")
+        if let headers = rule.allowedHeaders, !headers.isEmpty {
+            text = text + Text(verbatim: "\n") + Text("Headers: \(headers.joined(separator: ", "))")
+        }
+        return text
     }
 }
 
@@ -261,62 +278,60 @@ struct R2BucketSettingsView: View {
 struct AddCORSRuleSheetView: View {
     @ObservedObject var viewModel: R2BucketSettingsViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var originsText = "*"
     @State private var allowedMethods: Set<String> = ["GET", "HEAD"]
     @State private var maxAgeText = "3600"
+    @State private var headersText = "*"
     @State private var isSaving = false
     @State private var errorMessage: String?
-    
+
     let allMethods = ["GET", "PUT", "POST", "DELETE", "HEAD"]
-    
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("https://example.com, *", text: $originsText)
-                        .font(.body.monospaced())
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Allowed Origins")
+                    LabeledFormField(
+                        title: "Allowed Origins", text: $originsText,
+                        prompt: "https://example.com, *", keyboard: .URL, isTechnical: true
+                    )
                 } footer: {
-                    Text("Comma-separated origins (e.g. https://example.com, *).")
+                    FeatureFooter(text: "Comma-separated origins (e.g. https://example.com, *).")
                 }
-                
+
                 Section("Allowed HTTP Methods") {
                     ForEach(allMethods, id: \.self) { method in
-                        Toggle(method, isOn: Binding(
-                            get: { allowedMethods.contains(method) },
-                            set: { isSelected in
-                                if isSelected {
-                                    allowedMethods.insert(method)
-                                } else {
-                                    allowedMethods.remove(method)
-                                }
+                        FeatureToggleRow(
+                            title: LocalizedStringKey(method), icon: AppSymbol.headers,
+                            settingId: nil, isOn: allowedMethods.contains(method)
+                        ) { isSelected in
+                            if isSelected {
+                                allowedMethods.insert(method)
+                            } else {
+                                allowedMethods.remove(method)
                             }
-                        ))
-                    }
-                }
-                
-                Section("Max Age (Seconds)") {
-                    TextField("3600", text: $maxAgeText)
-                        .font(.body.monospacedDigit())
-                        .keyboardType(.numberPad)
-                }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
                         }
                     }
                 }
+
+                Section {
+                    LabeledFormField(
+                        title: "Allowed Headers", text: $headersText,
+                        prompt: "content-type, *", keyboard: .asciiCapable, isTechnical: true
+                    )
+                } footer: {
+                    FeatureFooter(text: "Comma-separated headers (e.g. content-type, *).")
+                }
+
+                Section {
+                    LabeledFormField(
+                        title: "Max Age (Seconds)", text: $maxAgeText,
+                        prompt: "3600", keyboard: .numberPad, isTechnical: true
+                    )
+                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Add CORS Rule")
@@ -334,15 +349,18 @@ struct AddCORSRuleSheetView: View {
                             let origins = originsText.components(separatedBy: CharacterSet(charactersIn: ",\n "))
                                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                                 .filter { !$0.isEmpty }
+                            let headers = headersText.components(separatedBy: CharacterSet(charactersIn: ",\n "))
+                                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                                .filter { !$0.isEmpty }
                             let rule = R2CORSRule(
-                                allowedOrigins: origins.isEmpty ? ["*"] : origins,
+                                allowedOrigins: origins,
                                 allowedMethods: Array(allowedMethods),
-                                allowedHeaders: ["*"],
+                                allowedHeaders: headers,
                                 maxAgeSeconds: Int(maxAgeText)
                             )
                             let success = await viewModel.saveCORSRule(rule: rule)
                             if success {
-                                ToastManager.shared.showSuccess("CORS Rule Saved", icon: "lock.shield.fill")
+                                ToastManager.shared.showSuccess("CORS Rule Saved")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } else {
@@ -352,7 +370,12 @@ struct AddCORSRuleSheetView: View {
                             isSaving = false
                         }
                     }
-                    .disabled(allowedMethods.isEmpty || isSaving)
+                    .disabled(
+                        allowedMethods.isEmpty || isSaving
+                            || originsText.trimmingCharacters(in: .whitespaces).isEmpty
+                            || headersText.trimmingCharacters(in: .whitespaces).isEmpty
+                            || (!maxAgeText.isEmpty && Int(maxAgeText) == nil)
+                    )
                 }
             }
             .interactiveDismissDisabled(isSaving)

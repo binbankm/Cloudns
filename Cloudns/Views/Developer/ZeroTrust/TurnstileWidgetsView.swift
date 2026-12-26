@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - TurnstileWidgetsView
+
 // Apple HIG Compliant Cloudflare Turnstile Smart Captcha Management
 
 struct TurnstileWidgetsView: View {
@@ -9,14 +10,15 @@ struct TurnstileWidgetsView: View {
     @State private var showingCreateSheet = false
     @State private var widgetToDelete: TurnstileWidget?
     @State private var showingDeleteAlert = false
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: TurnstileViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(summary: "Smart bot detection without puzzles")
             if !viewModel.widgets.isEmpty {
                 Section("Active Widgets (\(viewModel.widgets.count))") {
                     ForEach(viewModel.widgets) { widget in
@@ -27,34 +29,31 @@ struct TurnstileWidgetsView: View {
                             Button {
                                 copyToClipboard(widget.sitekey, toast: "Sitekey Copied")
                             } label: {
-                                Label("Copy Sitekey", systemImage: "doc.on.doc")
+                                Label("Copy Sitekey", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Button {
                                 copyToClipboard(widget.name, toast: "Widget Name Copied")
                             } label: {
-                                Label("Copy Name", systemImage: "tag")
+                                Label("Copy Name", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 HapticManager.impact(.medium)
                                 widgetToDelete = widget
                                 showingDeleteAlert = true
                             } label: {
-                                Label("Delete Widget", systemImage: "trash")
+                                Label("Delete Widget", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 widgetToDelete = widget
                                 showingDeleteAlert = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
                         }
                     }
                 }
@@ -66,10 +65,11 @@ struct TurnstileWidgetsView: View {
             loadingMessage: "Loading Turnstile Widgets…",
             isEmpty: viewModel.hasFetchedData && viewModel.widgets.isEmpty && viewModel.errorMessage == nil,
             emptyTitle: "No Turnstile Widgets",
+            emptySystemImage: AppSymbol.turnstile,
             emptyDescription: "You haven't created any Turnstile captcha widgets in this account yet.",
             emptyActionTitle: "Add Widget",
             emptyAction: { showingCreateSheet = true },
-            errorMessage: viewModel.errorMessage.map { LocalizedStringKey($0) },
+            errorMessage: viewModel.widgets.isEmpty ? viewModel.errorMessage.map { LocalizedStringKey($0) } : nil,
             retryAction: { Task { await viewModel.fetchWidgets() } }
         )
         .scrollDismissesKeyboard(.interactively)
@@ -80,7 +80,7 @@ struct TurnstileWidgetsView: View {
                 Button {
                     showingCreateSheet = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
                 .accessibilityLabel("Create Turnstile Widget")
             }
@@ -93,7 +93,7 @@ struct TurnstileWidgetsView: View {
                 Task {
                     do {
                         try await viewModel.deleteWidget(sitekey: widget.sitekey)
-                        ToastManager.shared.showSuccess("Widget Deleted", icon: "trash.fill")
+                        ToastManager.shared.showSuccess("Widget Deleted")
                         HapticManager.notification(.success)
                     } catch {
                         HapticManager.notification(.error)
@@ -119,32 +119,19 @@ struct TurnstileWidgetsView: View {
 
 struct TurnstileWidgetRowView: View {
     let widget: TurnstileWidget
-    
+
     var body: some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: "checkmark.shield.fill", color: .green)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(widget.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                Text("Sitekey: \(widget.sitekey)")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        IconListRow(
+            title: Text(verbatim: widget.name),
+            subtitle: Text("Sitekey: \(widget.sitekey)"),
+            systemImage: AppSymbol.turnstile
+        ) {
+            if let mode = widget.mode, !mode.isEmpty {
+                APIValueLabel.text(mode).capsuleBadge(.neutral)
+            } else {
+                Text("Unknown").capsuleBadge(.neutral)
             }
-            
-            Spacer()
-            
-            Text((widget.mode ?? "managed").capitalized)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.blue)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.blue.opacity(0.12)))
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -153,53 +140,43 @@ struct TurnstileWidgetRowView: View {
 struct CreateTurnstileWidgetSheetView: View {
     @ObservedObject var viewModel: TurnstileViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var name = ""
     @State private var domainsText = ""
     @State private var mode = "managed"
     @State private var isCreating = false
     @State private var errorMessage: String?
-    
+
     let modes = ["managed", "non-interactive", "invisible"]
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Widget Details") {
-                    TextField("Widget Name (e.g. Login Page)", text: $name)
-                        .font(.body)
+                Section {
+                    LabeledFormField(title: "Widget Name", text: $name, prompt: "Login Page")
                         .submitLabel(.next)
                 }
-                
+
                 Section {
-                    TextField("example.com, app.example.com", text: $domainsText)
-                        .font(.body.monospaced())
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
-                } header: {
-                    Text("Allowed Domains")
+                    LabeledFormField(
+                        title: "Allowed Domains", text: $domainsText,
+                        prompt: "example.com, app.example.com", keyboard: .URL, isTechnical: true
+                    )
+                    .submitLabel(.done)
                 } footer: {
-                    Text("Comma or newline separated list of hostnames (e.g. example.com, app.example.com).")
+                    FeatureFooter(text: "Comma or newline separated list of hostnames (e.g. example.com, app.example.com).")
                 }
-                
+
                 Section("Verification Mode") {
                     Picker("Mode", selection: $mode) {
-                        ForEach(modes, id: \.self) { m in
-                            Text(m.capitalized).tag(m)
+                        ForEach(modes, id: \.self) { modeName in
+                            Text(LocalizedStringKey(modeName.capitalized)).tag(modeName)
                         }
                     }
                     .pickerStyle(.segmented)
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        Text(verbatim: err)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("New Turnstile Widget")
@@ -217,7 +194,7 @@ struct CreateTurnstileWidgetSheetView: View {
                             let domains = domainsText.components(separatedBy: CharacterSet(charactersIn: ",\n "))
                                 .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
                                 .filter { !$0.isEmpty }
-                            
+
                             do {
                                 _ = try await viewModel.createWidget(
                                     name: name.trimmingCharacters(in: .whitespaces),
@@ -225,7 +202,7 @@ struct CreateTurnstileWidgetSheetView: View {
                                     mode: mode
                                 )
                                 HapticManager.notification(.success)
-                                ToastManager.shared.showSuccess("Turnstile Widget Created", icon: "checkmark.shield.fill")
+                                ToastManager.shared.showSuccess("Turnstile Widget Created")
                                 dismiss()
                             } catch {
                                 errorMessage = error.localizedDescription

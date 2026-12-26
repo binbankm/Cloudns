@@ -1,117 +1,97 @@
 import Foundation
 
-/// Protocol defining multi-node global DNS propagation service
+/// DNS propagation: asks the public resolvers for a record and reports which already return the
+/// expected value — or, without an expected value, which agree with the majority.
 protocol DNSPropagationServiceProtocol: Sendable {
-    func performDNSPropagation(domain: String, type: String, expectedIP: String?) async throws -> DNSPropagationResult
+    func performDNSPropagation(domain: String, type: String, expectedValue: String?) async throws -> DNSPropagationResult
 }
 
 final class DNSPropagationService: DNSPropagationServiceProtocol {
     static let shared = DNSPropagationService()
-    
-    private let diagnosticSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10.0
-        config.timeoutIntervalForResource = 15.0
-        config.waitsForConnectivity = false
-        config.httpMaximumConnectionsPerHost = 6
-        return URLSession(configuration: config)
-    }()
-    
+
     private init() {}
-    
-    func performDNSPropagation(domain: String, type: String, expectedIP: String?) async throws -> DNSPropagationResult {
-        let cleanDomain = domain.trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "https://", with: "")
-            .replacingOccurrences(of: "http://", with: "")
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        
-        let propagationSpecs: [(region: String, city: String, flag: String, provider: String, url: String)] = [
-            ("North America", "San Jose, US", "🇺🇸", "Cloudflare Anycast", "https://1.1.1.1/dns-query"),
-            ("North America", "Virginia, US", "🇺🇸", "Google Public", "https://dns.google/resolve"),
-            ("Europe", "Frankfurt, DE", "🇩🇪", "Quad9 Europe", "https://dns.quad9.net/dns-query"),
-            ("Europe", "London, UK", "🇬🇧", "OpenDNS Global", "https://doh.opendns.com/dns-query"),
-            ("Asia Pacific", "Tokyo, JP", "🇯🇵", "Cloudflare Tokyo", "https://1.1.1.1/dns-query"),
-            ("Asia Pacific", "Singapore, SG", "🇸🇬", "Google Singapore", "https://dns.google/resolve"),
-            ("East Asia", "Shanghai, CN", "🇨🇳", "Alibaba Cloud", "https://dns.alidns.com/resolve"),
-            ("East Asia", "Shenzhen, CN", "🇨🇳", "Tencent DNSPod", "https://doh.pub/dns-query"),
-            ("Oceania", "Sydney, AU", "🇦🇺", "Cloudflare Sydney", "https://1.1.1.1/dns-query"),
-            ("South America", "São Paulo, BR", "🇧🇷", "Google Brazil", "https://dns.google/resolve")
-        ]
-        
-        var nodes: [DNSPropagationNode] = []
-        
-        await withTaskGroup(of: DNSPropagationNode.self) { group in
-            for spec in propagationSpecs {
+
+    func performDNSPropagation(domain: String, type: String, expectedValue: String?) async throws -> DNSPropagationResult {
+        let host = DiagnosticInput.host(from: domain)
+        guard !host.isEmpty else { throw APIError.invalidURL }
+        let expected = expectedValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let expectedNormalized = (expected?.isEmpty == false) ? Self.normalize(expected ?? "") : nil
+
+        let probes = await withTaskGroup(of: (Int, DNSPropagationNode).self) { group in
+            for (index, resolver) in PublicResolver.all.enumerated() {
                 group.addTask {
-                    guard var components = URLComponents(string: spec.url) else {
-                        return DNSPropagationNode(regionName: spec.region, locationCity: spec.city, countryFlag: spec.flag, provider: spec.provider, endpointUrl: spec.url, status: .failed)
-                    }
-                    components.queryItems = [
-                        URLQueryItem(name: "name", value: cleanDomain),
-                        URLQueryItem(name: "type", value: type)
-                    ]
-                    guard let targetUrl = components.url else {
-                        return DNSPropagationNode(regionName: spec.region, locationCity: spec.city, countryFlag: spec.flag, provider: spec.provider, endpointUrl: spec.url, status: .failed)
-                    }
-                    
-                    var req = URLRequest(url: targetUrl)
-                    req.setValue("application/dns-json", forHTTPHeaderField: "Accept")
-                    
-                    let start = CFAbsoluteTimeGetCurrent()
                     do {
-                        let (data, response) = try await self.diagnosticSession.data(for: req)
-                        let latency = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
-                        
-                        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
-                            return DNSPropagationNode(regionName: spec.region, locationCity: spec.city, countryFlag: spec.flag, provider: spec.provider, endpointUrl: spec.url, status: .failed)
-                        }
-                        
-                        struct Ans: Codable { let data: String }
-                        struct Res: Codable { let Answer: [Ans]? }
-                        
-                        let decoded = try JSONDecoder().decode(Res.self, from: data)
-                        let records = (decoded.Answer ?? []).map { $0.data }
-                        
-                        var nodeStatus: DNSPropagationNode.NodeStatus = .resolved
-                        if let exp = expectedIP, !exp.isEmpty {
-                            nodeStatus = records.contains(where: { $0.contains(exp) }) ? .resolved : .mismatch
-                        } else if records.isEmpty {
-                            nodeStatus = .failed
-                        }
-                        
-                        return DNSPropagationNode(
-                            regionName: spec.region,
-                            locationCity: spec.city,
-                            countryFlag: spec.flag,
-                            provider: spec.provider,
-                            endpointUrl: spec.url,
-                            resolvedIPs: records,
-                            latencyMs: latency,
-                            status: nodeStatus
+                        let (response, latencyMs) = try await DoHClient.query(
+                            endpoint: resolver.endpoint,
+                            name: host,
+                            type: type
                         )
+                        let records = (response.answers ?? []).map(\.data)
+                        let answered = response.status == 0 && !records.isEmpty
+                        return (index, DNSPropagationNode(
+                            provider: resolver.name,
+                            endpointHost: resolver.endpointHost,
+                            resolvedRecords: records,
+                            latencyMs: answered ? latencyMs : nil,
+                            status: answered ? .divergent : .failed
+                        ))
                     } catch {
-                        return DNSPropagationNode(
-                            regionName: spec.region,
-                            locationCity: spec.city,
-                            countryFlag: spec.flag,
-                            provider: spec.provider,
-                            endpointUrl: spec.url,
-                            status: .failed
-                        )
+                        return (index, DNSPropagationNode(
+                            provider: resolver.name,
+                            endpointHost: resolver.endpointHost
+                        ))
                     }
                 }
             }
-            
-            for await node in group {
-                nodes.append(node)
+            var collected: [(Int, DNSPropagationNode)] = []
+            for await probe in group {
+                collected.append(probe)
             }
+            return collected.sorted { $0.0 < $1.0 }.map(\.1)
         }
-        
-        return DNSPropagationResult(
-            domain: cleanDomain,
-            recordType: type,
-            nodes: nodes.sorted { $0.regionName < $1.regionName },
-            expectedIP: expectedIP
-        )
+
+        let consensus = expectedNormalized == nil ? Self.consensusAnswer(of: probes) : nil
+        let nodes = probes.map { node -> DNSPropagationNode in
+            guard node.status != .failed else { return node }
+            let matched: Bool
+            if let expectedNormalized {
+                // Exact record match (case/trailing-dot insensitive), never a substring:
+                // expecting 1.2.3.4 must not match an answer of 1.2.3.40.
+                matched = node.resolvedRecords.contains { Self.normalize($0) == expectedNormalized }
+            } else if let consensus {
+                matched = Self.answerKey(node.resolvedRecords) == consensus
+            } else {
+                matched = false
+            }
+            return DNSPropagationNode(
+                provider: node.provider,
+                endpointHost: node.endpointHost,
+                resolvedRecords: node.resolvedRecords,
+                latencyMs: node.latencyMs,
+                status: matched ? .matched : .divergent
+            )
+        }
+        return DNSPropagationResult(nodes: nodes, expectedValue: expectedNormalized == nil ? nil : expected)
+    }
+
+    /// The answer set most resolvers return, when at least two agree; `nil` when every answer
+    /// differs, so nothing is reported as propagated on a split vote.
+    private static func consensusAnswer(of nodes: [DNSPropagationNode]) -> String? {
+        let keys = nodes.filter { $0.status != .failed }.map { answerKey($0.resolvedRecords) }
+        let counts = Dictionary(grouping: keys, by: { $0 }).mapValues(\.count)
+        guard let best = counts.max(by: { $0.value < $1.value }), best.value >= 2 else { return nil }
+        return best.key
+    }
+
+    private static func answerKey(_ records: [String]) -> String {
+        records.map(normalize).sorted().joined(separator: "\n")
+    }
+
+    private static func normalize(_ record: String) -> String {
+        var value = record.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if value.hasSuffix(".") {
+            value.removeLast()
+        }
+        return value
     }
 }

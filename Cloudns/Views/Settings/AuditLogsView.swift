@@ -6,13 +6,12 @@ struct AuditLogsView: View {
     let accountId: String
     @StateObject private var viewModel: AuditLogsViewModel
     @State private var selectedLog: AuditLog?
-    @AppStorage(AppStorageKey.appLanguage) private var appLanguage = "system"
-    
+
     init(accountId: String = "") {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: AuditLogsViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
             if !viewModel.filteredLogs.isEmpty {
@@ -38,7 +37,6 @@ struct AuditLogsView: View {
         )
         .navigationTitle("Audit Logs")
         .navigationBarTitleDisplayMode(.inline)
-        .id(appLanguage)
         .refreshable {
             await viewModel.fetchLogs()
         }
@@ -56,7 +54,7 @@ struct AuditLogsView: View {
             isEmpty: viewModel.hasFetchedData && viewModel.logs.isEmpty,
             empty: EmptyStateConfig(
                 title: "No Audit Logs",
-                systemImage: "list.clipboard.fill",
+                systemImage: AppSymbol.clipboard,
                 description: "No recent account audit logs or modification records found."
             ),
             searchQuery: (viewModel.hasFetchedData && viewModel.filteredLogs.isEmpty && !viewModel.searchText.isEmpty) ? viewModel.searchText : nil,
@@ -70,253 +68,192 @@ struct AuditLogsView: View {
     }
 }
 
-// MARK: - AuditLogRowView (Inlined & Cohesive)
+// MARK: - AuditLogRowView
 
+/// One audit event in the standard list shape: action with resource/result badges, the
+/// one-line summary, then actor and time in the caption style every other row uses.
+/// The full context (IP, resource id, payload) lives in the detail sheet, so the row
+/// stays scannable instead of stacking four differently-sized lines.
 struct AuditLogRowView: View {
     let log: AuditLog
-    
+
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(log.actionColor.opacity(0.12))
-                    .frame(width: 38, height: 38)
-                Image(systemName: log.actionIcon)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(log.actionColor)
-            }
-            .accessibilityHidden(true)
-            .padding(.top, 2)
-            
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
-                    Text(LocalizedStringKey(log.displayActionKey))
-                        .font(.subheadline.weight(.bold))
-                        .foregroundStyle(.primary)
-                    
+        VStack(alignment: .leading, spacing: LayoutSpacing.textStack) {
+            HStack {
+                IconListRow(
+                    title: Text(LocalizedStringKey(log.displayActionKey)),
+                    systemImage: log.actionIcon
+                ) {
                     Text(LocalizedStringKey(log.friendlyResourceTypeKey))
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Color(.tertiarySystemFill))
-                        .clipShape(Capsule())
-                    
-                    Spacer()
-                    
-                    if let res = log.action?.result {
-                        Text(res ? LocalizedStringKey("Success") : LocalizedStringKey("Failed"))
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(res ? Color.green : Color.red)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(res ? Color.green.opacity(0.12) : Color.red.opacity(0.12)))
+                        .capsuleBadge(.neutral)
+
+                    if let result = log.action?.result {
+                        Text(result ? LocalizedStringKey("Success") : LocalizedStringKey("Failed"))
+                            .capsuleBadge(result ? .success : .error)
                     }
                 }
-                
+                RowChevron()
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
                 log.primarySummaryView
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.primary)
                     .lineLimit(2)
-                
-                log.secondaryContextView
-                
-                HStack(spacing: 8) {
-                    if let email = log.actor?.email, !email.isEmpty {
-                        Label(email, systemImage: "person.circle")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    } else if let actorType = log.actor?.type {
-                        Text(actorType.uppercased())
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    
-                    if let ip = log.actor?.ip, !ip.isEmpty {
-                        Text("• \(ip)")
-                            .font(.caption2.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    
-                    Spacer()
-                    
-                    if let when = log.when, let date = DateFormatters.parseISO8601(when) {
-                        Text(date.displayFormatted(date: .abbreviated, time: .shortened))
-                            .font(.caption2)
-                            .foregroundStyle(.tertiary)
-                    }
+
+                if let context = contextText {
+                    context
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.bold))
-                .foregroundStyle(.tertiary)
-                .padding(.top, 4)
+            .padding(.leading, IconSpec.listRow.columnWidth + LayoutSpacing.iconText)
         }
         .padding(.vertical, 2)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    /// "actor@example.com • 12 Dec 2026, 10:30" — whichever parts the event carries.
+    private var contextText: Text? {
+        var parts: [String] = []
+        if let email = log.actor?.email, !email.isEmpty {
+            parts.append(email)
+        } else if let actorType = log.actor?.type, !actorType.isEmpty {
+            parts.append(actorType.uppercased())
+        }
+        if let when = log.when, let date = DateFormatters.parseISO8601(when) {
+            parts.append(date.displayFormatted(date: .abbreviated, time: .shortened))
+        }
+        guard !parts.isEmpty else { return nil }
+        return Text(verbatim: parts.joined(separator: " • "))
     }
 }
 
-// MARK: - AuditLogDetailSheetView (Inlined & Cohesive)
+// MARK: - AuditLogDetailSheetView
 
 struct AuditLogDetailSheetView: View {
     let log: AuditLog
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(AppStorageKey.appLanguage) private var appLanguage = "system"
-    
+
     var body: some View {
         List {
             Section {
-                VStack(spacing: 12) {
-                    ZStack {
-                        Circle()
-                            .fill(log.actionColor.opacity(0.15))
-                            .frame(width: 56, height: 56)
-                        Image(systemName: log.actionIcon)
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(log.actionColor)
-                    }
-                    
-                    VStack(spacing: 4) {
-                        HStack(spacing: 4) {
-                            Text(LocalizedStringKey(log.displayActionKey))
-                            Text("•")
-                            Text(LocalizedStringKey(log.friendlyResourceTypeKey))
-                        }
-                        .font(.title3.weight(.bold))
-                        .foregroundStyle(.primary)
-                        
-                        log.primarySummaryView
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    
-                    if let res = log.action?.result {
-                        Text(res ? LocalizedStringKey("Success") : LocalizedStringKey("Failed"))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(res ? Color.green : Color.red)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(Capsule().fill(res ? Color.green.opacity(0.12) : Color.red.opacity(0.12)))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
-                .listRowBackground(Color.clear)
+                ResourceHeaderCard(
+                    systemImage: log.actionIcon,
+                    title: headerTitle,
+                    badges: headerBadges
+                )
+                .cardListRow()
             }
-            
+
             Section("Operation Summary") {
-                detailRow(label: "Action Type", value: log.action?.type ?? "-")
+                log.primarySummaryView
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                LabeledValueRow(title: "Action Type", value: log.action?.type ?? "-", isTechnical: true)
                 if let info = log.action?.info, !info.isEmpty {
-                    detailRow(label: "Action Info", value: info)
+                    LabeledValueRow(title: "Action Info", value: info)
                 }
                 if let iface = log.interface, !iface.isEmpty {
-                    detailRow(label: "Interface", value: iface)
+                    LabeledValueRow(title: "Interface", value: iface, isTechnical: true)
                 }
                 if let when = log.when {
                     if let date = DateFormatters.parseISO8601(when) {
-                        HStack {
-                            Text("Time (Local)")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(date.displayFormatted(date: .abbreviated, time: .shortened))
-                                .font(.subheadline.monospacedDigit())
-                                .foregroundStyle(.primary)
-                        }
+                        LabeledValueRow(
+                            title: "Time (Local)",
+                            value: date.displayFormatted(date: .abbreviated, time: .shortened)
+                        )
                     }
-                    detailRow(label: "Time (UTC)", value: when)
+                    LabeledValueRow(title: "Time (UTC)", value: when, isTechnical: true)
                 }
             }
-            
+
             if hasChanges {
                 Section("Changes & Payload") {
                     if let oldText = formattedOldValue, !oldText.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Previous Value (Before)", systemImage: "minus.circle.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.red)
-                            Text(oldText)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.primary)
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.red.opacity(0.08))
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .padding(.vertical, 2)
+                        changeValueRow(
+                            title: "Previous Value (Before)",
+                            systemImage: AppSymbol.remove,
+                            tone: .error,
+                            text: oldText
+                        )
                     }
-                    
                     if let newText = formattedNewValue, !newText.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("New Value (After)", systemImage: "plus.circle.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(Color.green)
-                            Text(newText)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.primary)
-                                .padding(8)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(Color.green.opacity(0.08))
-                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .padding(.vertical, 2)
+                        changeValueRow(
+                            title: "New Value (After)",
+                            systemImage: AppSymbol.insert,
+                            tone: .success,
+                            text: newText
+                        )
                     }
                 }
             }
-            
+
             if let meta = log.metadata, !meta.isEmpty {
                 Section("Metadata & Context") {
                     ForEach(Array(meta.keys.sorted()), id: \.self) { key in
                         if let val = meta[key] {
-                            detailRow(verbatimLabel: key, value: val.description, isCopyable: true)
+                            // Metadata keys are API field names, shown verbatim — never run
+                            // through localization, where a key could collide with UI copy.
+                            LabeledContent {
+                                Text(verbatim: val.description)
+                                    .font(.callout.monospaced())
+                                    .displayValue()
+                                    .multilineTextAlignment(.trailing)
+                                    .textSelection(.enabled)
+                            } label: {
+                                Text(verbatim: key)
+                            }
                         }
                     }
                 }
             }
-            
-            Section("Actor Details") {
-                if let email = log.actor?.email, !email.isEmpty {
-                    detailRow(label: "Actor Email", value: email, isCopyable: true)
-                }
-                if let actorType = log.actor?.type, !actorType.isEmpty {
-                    detailRow(label: "Actor Type", value: actorType)
-                }
-                if let actorId = log.actor?.id, !actorId.isEmpty {
-                    detailRow(label: "Actor ID", value: actorId, isCopyable: true)
-                }
-                if let ip = log.actor?.ip, !ip.isEmpty {
-                    detailRow(label: "Source IP", value: ip, isCopyable: true)
-                }
-            }
-            
-            Section("Target Resource") {
-                if let resType = log.resource?.type, !resType.isEmpty {
-                    detailRow(label: "Resource Type", value: resType)
-                }
-                if let resId = log.resource?.id, !resId.isEmpty {
-                    detailRow(label: "Resource ID", value: resId, isCopyable: true)
-                }
-                if let zoneName = log.zone?.name, !zoneName.isEmpty {
-                    detailRow(label: "Zone", value: zoneName, isCopyable: true)
-                }
-                if let zoneId = log.zone?.id, !zoneId.isEmpty {
-                    detailRow(label: "Zone ID", value: zoneId, isCopyable: true)
+
+            if hasActorDetails {
+                Section("Actor Details") {
+                    if let email = log.actor?.email, !email.isEmpty {
+                        LabeledValueRow(title: "Actor Email", value: email, isTechnical: true)
+                    }
+                    if let actorType = log.actor?.type, !actorType.isEmpty {
+                        LabeledValueRow(title: "Actor Type", value: actorType, isTechnical: true)
+                    }
+                    if let actorId = log.actor?.id, !actorId.isEmpty {
+                        LabeledValueRow(title: "Actor ID", value: actorId, isTechnical: true)
+                    }
+                    if let ip = log.actor?.ip, !ip.isEmpty {
+                        LabeledValueRow(title: "Source IP", value: ip, isTechnical: true)
+                    }
                 }
             }
-            
+
+            if hasTargetResource {
+                Section("Target Resource") {
+                    if let resType = log.resource?.type, !resType.isEmpty {
+                        LabeledValueRow(title: "Resource Type", value: resType, isTechnical: true)
+                    }
+                    if let resId = log.resource?.id, !resId.isEmpty {
+                        LabeledValueRow(title: "Resource ID", value: resId, isTechnical: true)
+                    }
+                    if let zoneName = log.zone?.name, !zoneName.isEmpty {
+                        LabeledValueRow(title: "Zone", value: zoneName, isTechnical: true)
+                    }
+                    if let zoneId = log.zone?.id, !zoneId.isEmpty {
+                        LabeledValueRow(title: "Zone ID", value: zoneId, isTechnical: true)
+                    }
+                }
+            }
+
             Section {
-                detailRow(label: "Audit Log ID", value: log.id, isCopyable: true)
+                LabeledValueRow(title: "Audit Log ID", value: log.id, isTechnical: true)
             }
         }
         .listStyle(.insetGrouped)
         .navigationTitle("Audit Log Detail")
         .navigationBarTitleDisplayMode(.inline)
         .presentationDragIndicator(.visible)
-        .id(appLanguage)
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Done") {
@@ -325,11 +262,33 @@ struct AuditLogDetailSheetView: View {
             }
         }
     }
-    
+
+    private var headerTitle: String {
+        let action = String(localized: String.LocalizationValue(log.displayActionKey))
+        let resource = String(localized: String.LocalizationValue(log.friendlyResourceTypeKey))
+        return "\(action) • \(resource)"
+    }
+
+    /// One before/after payload: tone label over the shared monospaced expression box.
+    private func changeValueRow(
+        title: LocalizedStringKey,
+        systemImage: String,
+        tone: StatusTone,
+        text: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: LayoutSpacing.textStack) {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(tone.textColor)
+            RuleExpressionText(expression: text)
+        }
+        .padding(.vertical, 2)
+    }
+
     private var hasChanges: Bool {
         return formattedOldValue != nil || formattedNewValue != nil
     }
-    
+
     private var formattedOldValue: String? {
         if let json = log.oldValueJson, !json.isEmpty {
             let val = AnyJSONValue.dictionary(json)
@@ -340,7 +299,7 @@ struct AuditLogDetailSheetView: View {
         }
         return nil
     }
-    
+
     private var formattedNewValue: String? {
         if let json = log.newValueJson, !json.isEmpty {
             let val = AnyJSONValue.dictionary(json)
@@ -351,38 +310,23 @@ struct AuditLogDetailSheetView: View {
         }
         return nil
     }
-    
-    private func detailRow(label: LocalizedStringKey, value: String, isCopyable: Bool = false) -> some View {
-        detailRowContent(labelView: Text(label), value: value, isCopyable: isCopyable)
+
+    private var headerBadges: [HeaderBadge] {
+        guard let result = log.action?.result else { return [] }
+        return [
+            result
+                ? HeaderBadge("Success", style: .status(.success))
+                : HeaderBadge("Failed", style: .status(.error))
+        ]
     }
-    
-    private func detailRow(verbatimLabel: String, value: String, isCopyable: Bool = false) -> some View {
-        detailRowContent(labelView: Text(verbatim: verbatimLabel), value: value, isCopyable: isCopyable)
+
+    private var hasActorDetails: Bool {
+        [log.actor?.email, log.actor?.type, log.actor?.id, log.actor?.ip]
+            .contains { !($0 ?? "").isEmpty }
     }
-    
-    private func detailRowContent<V: View>(labelView: V, value: String, isCopyable: Bool) -> some View {
-        HStack {
-            labelView
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            
-            Spacer(minLength: 12)
-            
-            Text(verbatim: value)
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.trailing)
-            
-            if isCopyable {
-                Button {
-                    copyToClipboard(value, toast: "Copied")
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-        }
+
+    private var hasTargetResource: Bool {
+        [log.resource?.type, log.resource?.id, log.zone?.name, log.zone?.id]
+            .contains { !($0 ?? "").isEmpty }
     }
 }

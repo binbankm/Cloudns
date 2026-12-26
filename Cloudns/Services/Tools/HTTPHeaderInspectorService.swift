@@ -1,80 +1,91 @@
 import Foundation
 
-/// Protocol defining HTTP/HTTPS response header inspection service
+/// HTTP response inspection: status, headers, cache state and the negotiated protocol.
 protocol HTTPHeaderInspectorServiceProtocol: Sendable {
     func inspectHTTPHeaders(urlString: String, method: String) async throws -> HTTPInspectionResult
 }
 
-typealias HTTPInspectorServiceProtocol = HTTPHeaderInspectorServiceProtocol
-
 final class HTTPHeaderInspectorService: HTTPHeaderInspectorServiceProtocol {
     static let shared = HTTPHeaderInspectorService()
-    
-    private let diagnosticSession: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10.0
-        config.timeoutIntervalForResource = 15.0
-        config.waitsForConnectivity = false
-        config.httpMaximumConnectionsPerHost = 6
-        return URLSession(configuration: config)
-    }()
-    
+
     private init() {}
-    
-    func inspectHTTPHeaders(urlString: String, method: String = "HEAD") async throws -> HTTPInspectionResult {
-        var clean = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !clean.hasPrefix("http://") && !clean.hasPrefix("https://") {
-            clean = "https://\(clean)"
+
+    func inspectHTTPHeaders(urlString: String, method: String) async throws -> HTTPInspectionResult {
+        guard let url = DiagnosticInput.url(from: urlString) else {
+            throw APIError.invalidURL
         }
-        guard let url = URL(string: clean) else { throw APIError.invalidURL }
-        
+
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15", forHTTPHeaderField: "User-Agent")
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+            forHTTPHeaderField: "User-Agent"
+        )
         request.setValue("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8", forHTTPHeaderField: "Accept")
-        request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
-        
+
+        let metrics = MetricsProbe()
+        let session = DiagnosticSession.make(delegate: metrics)
+        defer { session.invalidateAndCancel() }
+
         let start = CFAbsoluteTimeGetCurrent()
-        let (data, response) = try await diagnosticSession.data(for: request)
-        let duration = (CFAbsoluteTimeGetCurrent() - start) * 1000.0
-        
+        let response: URLResponse
+        var body = Data()
+        if method == "GET" {
+            // Stream the body and stop after a preview cap: inspecting headers must not
+            // download a whole file just because the user picked GET.
+            let (bytes, streamedResponse) = try await session.bytes(for: request)
+            response = streamedResponse
+            for try await byte in bytes {
+                body.append(byte)
+                if body.count >= 65536 { break }
+            }
+        } else {
+            // HEAD/OPTIONS carry no body; waiting for completion also delivers the metrics.
+            let (_, completedResponse) = try await session.data(for: request)
+            response = completedResponse
+        }
         guard let httpResponse = response as? HTTPURLResponse else {
             throw APIError.cloudflareError("Invalid HTTP response received.")
         }
-        
-        var headerItems: [HTTPHeaderItem] = []
-        for (k, v) in httpResponse.allHeaderFields {
-            headerItems.append(HTTPHeaderItem(key: "\(k)", value: "\(v)"))
-        }
-        headerItems.sort { $0.key.lowercased() < $1.key.lowercased() }
-        
-        let cfRay = httpResponse.value(forHTTPHeaderField: "cf-ray")
-        let cfCache = httpResponse.value(forHTTPHeaderField: "cf-cache-status")
-        let server = httpResponse.value(forHTTPHeaderField: "server")
-        let encoding = httpResponse.value(forHTTPHeaderField: "content-encoding")
-        let contentType = httpResponse.value(forHTTPHeaderField: "content-type")
+        let durationMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
+
+        let headerItems = httpResponse.allHeaderFields
+            .map { HTTPHeaderItem(key: "\($0.key)", value: "\($0.value)") }
+            .sorted { $0.key.lowercased() < $1.key.lowercased() }
         let altSvc = httpResponse.value(forHTTPHeaderField: "alt-svc") ?? ""
-        let isH3 = altSvc.contains("h3")
-        
-        let bodyString = (method == "GET" && data.count < 100_000) ? String(data: data, encoding: .utf8) : nil
-        
+
         return HTTPInspectionResult(
-            url: clean,
+            url: httpResponse.url?.absoluteString ?? url.absoluteString,
             statusCode: httpResponse.statusCode,
             statusText: HTTPURLResponse.localizedString(forStatusCode: httpResponse.statusCode),
             headers: headerItems,
-            cfRay: cfRay,
-            cfCacheStatus: cfCache,
-            server: server,
-            durationMs: duration,
-            ttfbMs: duration * 0.7,
-            contentEncoding: encoding,
-            contentType: contentType,
-            httpVersion: "HTTP/2",
-            isHTTP3Supported: isH3,
-            responseBody: bodyString
+            cfRay: httpResponse.value(forHTTPHeaderField: "cf-ray"),
+            cfCacheStatus: httpResponse.value(forHTTPHeaderField: "cf-cache-status"),
+            server: httpResponse.value(forHTTPHeaderField: "server"),
+            durationMs: durationMs,
+            contentEncoding: httpResponse.value(forHTTPHeaderField: "content-encoding"),
+            contentType: httpResponse.value(forHTTPHeaderField: "content-type"),
+            httpVersion: metrics.networkProtocolName,
+            isHTTP3Supported: altSvc.contains("h3"),
+            responseBody: body.isEmpty ? nil : String(data: body, encoding: .utf8)
         )
     }
 }
 
-typealias HTTPInspectorService = HTTPHeaderInspectorService
+/// Captures the negotiated protocol name (`h2`, `h3`, `http/1.1`) from the task metrics.
+private final class MetricsProbe: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let lock = NSLock()
+    private var protocolName: String?
+
+    var networkProtocolName: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return protocolName
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didFinishCollecting metrics: URLSessionTaskMetrics) {
+        lock.lock()
+        protocolName = metrics.transactionMetrics.last?.networkProtocolName
+        lock.unlock()
+    }
+}

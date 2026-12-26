@@ -1,55 +1,40 @@
+import Combine
 import Foundation
 import SwiftUI
-import Combine
 
+/// Single redirects (`http_request_dynamic_redirect` entry point).
+/// Parameters: rules/url-forwarding/single-redirects/parameters (`from_value`: `target_url` with
+/// `value` or `expression`, `status_code`, `preserve_query_string`).
 @MainActor
-final class RedirectRulesViewModel: BaseLoadableViewModel {
-    @Published var rules: [RedirectRuleItem] = []
-    
-    private let redirectService: RedirectRulesServiceProtocol
-    
-    init(redirectService: RedirectRulesServiceProtocol = RedirectRulesService.shared) {
-        self.redirectService = redirectService
-        super.init()
-    }
-    
+final class RedirectRulesViewModel: RulesetPhaseViewModel {
+    static let phase = RulesetPhase.singleRedirect
+
     func fetchRules(zoneId: String) async {
-        await executeLoadingTask {
-            self.rules = try await self.redirectService.getRedirectRules(zoneId: zoneId)
-        }
+        await loadPhase(zoneId: zoneId, phase: Self.phase)
     }
-    
-    func deleteRule(zoneId: String, ruleId: String, description: String?) async -> Bool {
-        do {
-            try await redirectService.deleteRedirectRule(zoneId: zoneId, ruleId: ruleId)
-            await fetchRules(zoneId: zoneId)
-            return true
-        } catch {
-            return false
-        }
-    }
-    
-    func createRule(
-        zoneId: String,
-        description: String,
-        expression: String,
-        targetUrl: String,
-        statusCode: Int,
-        preserveQueryString: Bool = false
-    ) async -> Bool {
-        do {
-            try await redirectService.createRedirectRule(
-                zoneId: zoneId,
-                description: description.trimmingCharacters(in: .whitespaces),
-                expression: expression.trimmingCharacters(in: .whitespaces),
-                targetUrl: targetUrl.trimmingCharacters(in: .whitespaces),
-                statusCode: statusCode,
-                preserveQueryString: preserveQueryString
+}
+
+/// Builds and reads the redirect action parameters edited by the redirect form.
+enum RedirectRuleForm {
+    static let statusCodes = [301, 302, 307, 308]
+
+    static func parameters(target: String, isDynamic: Bool, statusCode: Int, preserveQueryString: Bool) -> ActionParameters {
+        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
+        let targetUrl = isDynamic
+            ? ActionParameters.TargetUrl(value: nil, expression: trimmed)
+            : ActionParameters.TargetUrl(value: trimmed, expression: nil)
+        return ActionParameters(
+            from_value: ActionParameters.FromValue(
+                status_code: statusCode,
+                target_url: targetUrl,
+                preserve_query_string: preserveQueryString
             )
-            await fetchRules(zoneId: zoneId)
-            return true
-        } catch {
-            return false
-        }
+        )
+    }
+
+    /// Target shown in the list: the static URL, or the expression for dynamic redirects.
+    static func targetDescription(of rule: WAFRule) -> String? {
+        let target = rule.action_parameters?.from_value?.target_url
+        return target?.value ?? target?.expression
     }
 }

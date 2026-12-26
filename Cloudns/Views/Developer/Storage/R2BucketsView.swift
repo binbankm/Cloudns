@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - R2BucketsView
+
 // Apple HIG Compliant R2 Object Storage Explorer
 
 struct R2BucketsView: View {
@@ -9,14 +10,15 @@ struct R2BucketsView: View {
     @State private var showingCreateSheet = false
     @State private var bucketToDelete: R2Bucket?
     @State private var showingDeleteAlert = false
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: R2ViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(summary: "Zero egress fee S3-compatible storage")
             if !viewModel.filteredBuckets.isEmpty {
                 Section {
                     ForEach(viewModel.filteredBuckets) { bucket in
@@ -29,28 +31,25 @@ struct R2BucketsView: View {
                             Button {
                                 copyToClipboard(bucket.name, toast: "Bucket Name Copied")
                             } label: {
-                                Label("Copy Bucket Name", systemImage: "doc.on.doc")
+                                Label("Copy Bucket Name", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 HapticManager.impact(.medium)
                                 bucketToDelete = bucket
                                 showingDeleteAlert = true
                             } label: {
-                                Label("Delete Bucket", systemImage: "trash")
+                                Label("Delete Bucket", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 bucketToDelete = bucket
                                 showingDeleteAlert = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
                         }
                     }
                 }
@@ -62,12 +61,13 @@ struct R2BucketsView: View {
             loadingMessage: "Loading R2 Buckets…",
             isEmpty: viewModel.hasFetchedData && viewModel.buckets.isEmpty && viewModel.errorMessage == nil,
             emptyTitle: "No R2 Buckets",
+            emptySystemImage: AppSymbol.r2,
             emptyDescription: "You haven't created any R2 storage buckets in this account yet.",
             emptyActionTitle: "Create Bucket",
             emptyAction: { showingCreateSheet = true },
             isSearchEmpty: viewModel.hasFetchedData && !viewModel.buckets.isEmpty && viewModel.filteredBuckets.isEmpty && !viewModel.searchText.isEmpty,
             searchQuery: viewModel.searchText,
-            errorMessage: viewModel.errorMessage.map { LocalizedStringKey($0) },
+            errorMessage: viewModel.buckets.isEmpty ? viewModel.errorMessage.map { LocalizedStringKey($0) } : nil,
             retryAction: { Task { await viewModel.fetchBuckets() } }
         )
         .scrollDismissesKeyboard(.interactively)
@@ -81,9 +81,9 @@ struct R2BucketsView: View {
         .refreshable { await viewModel.fetchBuckets() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button { showingCreateSheet = true } label: { Image(systemName: "plus") }
-                .accessibilityLabel("Create R2 Bucket")
-                .keyboardShortcut("n", modifiers: .command)
+                Button { showingCreateSheet = true } label: { Image(systemName: AppSymbol.add) }
+                    .accessibilityLabel("Create R2 Bucket")
+                    .keyboardShortcut("n", modifiers: .command)
             }
         }
         .sheet(isPresented: $showingCreateSheet) {
@@ -96,7 +96,7 @@ struct R2BucketsView: View {
                 Task {
                     do {
                         try await viewModel.deleteBucket(bucketName: bucket.name)
-                        ToastManager.shared.showSuccess("Bucket Deleted", icon: "trash.fill")
+                        ToastManager.shared.showSuccess("Bucket Deleted")
                         HapticManager.notification(.success)
                     } catch {
                         ToastManager.shared.showError("Failed to Delete Bucket")
@@ -120,35 +120,23 @@ struct R2BucketsView: View {
 
 struct R2BucketRowView: View {
     let bucket: R2Bucket
-    
+
     var body: some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: "archivebox.fill", color: .blue)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(bucket.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                if let created = bucket.creationDate, let date = DateFormatters.parseISO8601(created) {
-                    Text("Created \(date.displayFormatted(date: .abbreviated, time: .omitted))")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            
-            Spacer()
-            
+        IconListRow(
+            title: Text(verbatim: bucket.name),
+            subtitle: createdText,
+            systemImage: AppSymbol.r2
+        ) {
             if let loc = bucket.location {
-                Text(loc.uppercased())
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.secondary.opacity(0.12)))
+                Text(verbatim: loc.uppercased())
+                    .capsuleBadge(.neutral)
             }
         }
-        .padding(.vertical, 2)
+    }
+
+    private var createdText: Text? {
+        guard let created = bucket.creationDate, let date = DateFormatters.parseISO8601(created) else { return nil }
+        return Text("Created \(date.displayFormatted(date: .abbreviated, time: .omitted))")
     }
 }
 
@@ -157,50 +145,44 @@ struct R2BucketRowView: View {
 struct R2CreateBucketSheetView: View {
     @ObservedObject var viewModel: R2ViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var bucketName = ""
     @State private var locationHint = "auto"
     @State private var isCreating = false
     @State private var errorMessage: String?
-    
+
     let locationHints = [
         ("Automatic (Recommended)", "auto"),
-        ("Eastern North America", "wnam"),
-        ("Western North America", "enam"),
+        ("Western North America", "wnam"),
+        ("Eastern North America", "enam"),
         ("Western Europe", "weur"),
         ("Eastern Europe", "eeur"),
-        ("Asia-Pacific", "apac")
+        ("Asia-Pacific", "apac"),
+        ("Oceania", "oc")
     ]
-    
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("my-bucket", text: $bucketName)
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Bucket Name")
+                    LabeledFormField(
+                        title: "Bucket Name", text: $bucketName,
+                        prompt: "my-bucket", keyboard: .asciiCapable, isTechnical: true
+                    )
                 } footer: {
-                    Text("Unique bucket name using lowercase letters, numbers, and hyphens.")
+                    FeatureFooter(text: "Unique bucket name using lowercase letters, numbers, and hyphens.")
                 }
-                
+
                 Section("Location Hint") {
                     Picker("Region", selection: $locationHint) {
                         ForEach(locationHints, id: \.1) { label, value in
-                            Text(verbatim: label).tag(value)
+                            Text(LocalizedStringKey(label)).tag(value)
                         }
                     }
+                    .selectableMenuValue()
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        Text(verbatim: err)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("New R2 Bucket")
@@ -220,7 +202,7 @@ struct R2CreateBucketSheetView: View {
                                     name: bucketName.trimmingCharacters(in: .whitespaces),
                                     locationHint: locationHint == "auto" ? nil : locationHint
                                 )
-                                ToastManager.shared.showSuccess("Bucket Created", icon: "archivebox.fill")
+                                ToastManager.shared.showSuccess("Bucket Created")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {
