@@ -1,98 +1,76 @@
 import Foundation
-import SwiftUI
 
 // MARK: - DNS Dig & Benchmark Diagnostic Models
 
 public struct DNSAnswerItem: Identifiable, Equatable, Sendable {
-    public let id = UUID()
+    public var id: String { "\(name)|\(typeName)|\(data)" }
     public let name: String
     public let typeName: String
     public let ttl: Int
     public let data: String
-    
+
     public init(name: String, typeName: String, ttl: Int, data: String) {
         self.name = name
         self.typeName = typeName
         self.ttl = ttl
         self.data = data
     }
-    
 }
 
 public struct DNSLookupResult: Equatable, Sendable {
-    public let questionName: String
-    public let questionType: String
+    /// DNS response code (0 = NOERROR, 3 = NXDOMAIN, 2 = SERVFAIL, …).
     public let status: Int
     public let answers: [DNSAnswerItem]
-    public let server: String
     public let latencyMs: Double
+    /// The resolver's authenticated-data flag for this answer.
     public let isDNSSECValidated: Bool
+    /// The answers in BIND zone-file form, for copying into a terminal.
     public let rawResponseRFC: String
-    
+
     public init(
-        questionName: String,
-        questionType: String,
         status: Int,
         answers: [DNSAnswerItem],
-        server: String,
         latencyMs: Double,
         isDNSSECValidated: Bool = false,
         rawResponseRFC: String = ""
     ) {
-        self.questionName = questionName
-        self.questionType = questionType
         self.status = status
         self.answers = answers
-        self.server = server
         self.latencyMs = latencyMs
         self.isDNSSECValidated = isDNSSECValidated
         self.rawResponseRFC = rawResponseRFC
     }
 }
 
+/// One resolver's result in the benchmark. A failed resolver has no latency; it is never
+/// reported as a slow success.
 public struct DNSBenchmarkItem: Identifiable, Equatable, Sendable {
-    public let id = UUID()
+    public var id: String { resolverName }
     public let resolverName: String
     public let resolverIP: String
-    public let icon: String
-    public let color: Color
     public let latencyMs: Double?
     public let resolvedRecords: [String]
-    public let status: String
-    public let isFastest: Bool
-    public let isSuccess: Bool
-    
+
+    public var isSuccess: Bool { latencyMs != nil }
+
     public init(
         resolverName: String,
         resolverIP: String,
-        icon: String,
-        color: Color,
         latencyMs: Double? = nil,
-        resolvedRecords: [String] = [],
-        status: String = "Pending",
-        isFastest: Bool = false,
-        isSuccess: Bool = true
+        resolvedRecords: [String] = []
     ) {
         self.resolverName = resolverName
         self.resolverIP = resolverIP
-        self.icon = icon
-        self.color = color
         self.latencyMs = latencyMs
         self.resolvedRecords = resolvedRecords
-        self.status = status
-        self.isFastest = isFastest
-        self.isSuccess = isSuccess
     }
 }
 
 public struct DNSBenchmarkResult: Equatable, Sendable {
-    public let domain: String
-    public let recordType: String
+    /// Fastest first; failures last, in catalog order.
     public let items: [DNSBenchmarkItem]
-    
-    public init(domain: String, recordType: String, items: [DNSBenchmarkItem]) {
-        self.domain = domain
-        self.recordType = recordType
+
+    public init(items: [DNSBenchmarkItem]) {
         self.items = items
     }
 }

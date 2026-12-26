@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 
 // MARK: - HyperdriveView
+
 // Apple HIG Compliant Cloudflare Hyperdrive Regional Database Accelerators
 
 struct HyperdriveView: View {
@@ -10,14 +11,15 @@ struct HyperdriveView: View {
     @State private var showingCreateSheet = false
     @State private var configToDelete: HyperdriveConfig?
     @State private var showingDeleteAlert = false
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: HyperdriveViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(summary: "Regional database connection acceleration")
             if !viewModel.configs.isEmpty {
                 Section("Database Accelerators (\(viewModel.configs.count))") {
                     ForEach(viewModel.configs) { config in
@@ -28,34 +30,31 @@ struct HyperdriveView: View {
                             Button {
                                 copyToClipboard(config.name, toast: "Config Name Copied")
                             } label: {
-                                Label("Copy Name", systemImage: "doc.on.doc")
+                                Label("Copy Name", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Button {
                                 copyToClipboard(config.id, toast: "Config ID Copied")
                             } label: {
-                                Label("Copy Config ID", systemImage: "link")
+                                Label("Copy Config ID", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 HapticManager.impact(.medium)
                                 configToDelete = config
                                 showingDeleteAlert = true
                             } label: {
-                                Label("Delete Accelerator", systemImage: "trash")
+                                Label("Delete Accelerator", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 configToDelete = config
                                 showingDeleteAlert = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
                         }
                     }
                 }
@@ -67,11 +66,11 @@ struct HyperdriveView: View {
             loadingMessage: "Loading Hyperdrive Configs…",
             isEmpty: viewModel.hasFetchedData && viewModel.configs.isEmpty && viewModel.errorMessage == nil,
             emptyTitle: "No Hyperdrive Configs",
-            emptySystemImage: "bolt.horizontal.fill",
+            emptySystemImage: AppSymbol.hyperdrive,
             emptyDescription: "Hyperdrive accelerates database queries from Workers to existing regional databases.",
             emptyActionTitle: "Create Config",
             emptyAction: { showingCreateSheet = true },
-            errorMessage: viewModel.errorMessage.map { LocalizedStringKey($0) },
+            errorMessage: viewModel.configs.isEmpty ? viewModel.errorMessage.map { LocalizedStringKey($0) } : nil,
             retryAction: { Task { await viewModel.fetchConfigs() } }
         )
         .navigationTitle("Hyperdrive")
@@ -81,7 +80,7 @@ struct HyperdriveView: View {
                 Button {
                     showingCreateSheet = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
                 .accessibilityLabel("Create Accelerator")
             }
@@ -92,9 +91,10 @@ struct HyperdriveView: View {
         .confirmationDialog("Delete Hyperdrive", isPresented: $showingDeleteAlert, titleVisibility: .visible, presenting: configToDelete) { cfg in
             Button("Delete '\(cfg.name)'", role: .destructive) {
                 Task {
-                    await viewModel.deleteConfig(id: cfg.id)
-                    ToastManager.shared.showSuccess("Hyperdrive Accelerator Deleted", icon: "trash.fill")
-                    HapticManager.notification(.success)
+                    if await viewModel.succeeded({ await viewModel.deleteConfig(id: cfg.id) }) {
+                        ToastManager.shared.showSuccess("Hyperdrive Accelerator Deleted")
+                        HapticManager.notification(.success)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -110,39 +110,30 @@ struct HyperdriveView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private func configRow(_ config: HyperdriveConfig) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            ListRowIcon(icon: "bolt.horizontal.fill", color: .green)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(config.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                if let origin = config.origin, let host = origin.host {
-                    let dbName = origin.database ?? ""
-                    let dbScheme = origin.scheme ?? "postgres"
-                    let dbPort = origin.port ?? 5432
-                    Text(verbatim: "\(dbScheme)://\(host):\(dbPort)/\(dbName)")
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+        IconListRow(
+            title: Text(verbatim: config.name),
+            subtitle: originText(config),
+            systemImage: AppSymbol.hyperdrive
+        ) {
+            if let scheme = config.origin?.scheme, !scheme.isEmpty {
+                Text(verbatim: scheme.uppercased()).capsuleBadge(.neutral)
+            } else {
+                Text("Unknown").capsuleBadge(.neutral)
             }
-            
-            Spacer()
-            
-            let schemeName = (config.origin?.scheme ?? "postgres").uppercased()
-            Text(schemeName)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.green)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.green.opacity(0.12)))
         }
-        .padding(.vertical, 2)
+    }
+
+    private func originText(_ config: HyperdriveConfig) -> Text? {
+        guard let origin = config.origin, let host = origin.host else { return nil }
+        // Only show what the API returned; never guess scheme or port.
+        var text = origin.scheme.map { "\($0)://" } ?? ""
+        text += host
+        if let port = origin.port { text += ":\(port)" }
+        if let database = origin.database, !database.isEmpty { text += "/\(database)" }
+        return Text(verbatim: text)
     }
 }
 
@@ -151,7 +142,7 @@ struct HyperdriveView: View {
 struct CreateHyperdriveSheetView: View {
     @ObservedObject var viewModel: HyperdriveViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var name = ""
     @State private var host = ""
     @State private var port = "5432"
@@ -160,40 +151,48 @@ struct CreateHyperdriveSheetView: View {
     @State private var password = ""
     @State private var scheme = "postgres"
     @State private var isSaving = false
-    
+
+    private var canSave: Bool {
+        let required = [name, host, database, user, password]
+        let portValue = Int(port.trimmingCharacters(in: .whitespaces))
+        return !isSaving
+            && required.allSatisfy { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+            && portValue.map { (1 ... 65535).contains($0) } == true
+    }
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Configuration Name") {
-                    TextField("my-postgres-hyperdrive", text: $name)
-                        .font(.body)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                Section {
+                    LabeledFormField(
+                        title: "Configuration Name", text: $name,
+                        prompt: "my-postgres-hyperdrive", isTechnical: true
+                    )
                 }
-                
+
                 Section("Origin Database") {
-                    TextField("Host (e.g. db.example.com)", text: $host)
-                        .font(.body.monospaced())
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    
-                    TextField("Port", text: $port)
-                        .font(.body.monospacedDigit())
-                        .keyboardType(.numberPad)
-                    
-                    TextField("Database Name", text: $database)
-                        .font(.body.monospaced())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    
-                    TextField("User", text: $user)
-                        .font(.body)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    
-                    SecureField("Password", text: $password)
-                        .font(.body)
+                    Picker("Scheme", selection: $scheme) {
+                        Text(verbatim: "PostgreSQL").tag("postgres")
+                        Text(verbatim: "MySQL").tag("mysql")
+                    }
+                    .selectableMenuValue()
+                    .onChange(of: scheme) { newScheme in
+                        // Follow the scheme's default port only while untouched.
+                        if port == "5432" || port == "3306" {
+                            port = newScheme == "mysql" ? "3306" : "5432"
+                        }
+                    }
+                    LabeledFormField(
+                        title: "Host", text: $host,
+                        prompt: "db.example.com", keyboard: .URL, isTechnical: true
+                    )
+                    LabeledFormField(
+                        title: "Port", text: $port,
+                        prompt: "5432", keyboard: .numberPad, isTechnical: true
+                    )
+                    LabeledFormField(title: "Database Name", text: $database, isTechnical: true)
+                    LabeledFormField(title: "User", text: $user, isTechnical: true)
+                    LabeledFormField(title: "Password", text: $password, isTechnical: true, isSecure: true)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
@@ -210,7 +209,7 @@ struct CreateHyperdriveSheetView: View {
                             isSaving = true
                             let input = HyperdriveOriginInput(
                                 host: host.trimmingCharacters(in: .whitespaces),
-                                port: Int(port) ?? 5432,
+                                port: Int(port.trimmingCharacters(in: .whitespaces)) ?? 5432,
                                 database: database.trimmingCharacters(in: .whitespaces),
                                 user: user.trimmingCharacters(in: .whitespaces),
                                 password: password,
@@ -219,7 +218,7 @@ struct CreateHyperdriveSheetView: View {
                             let payload = HyperdriveCreate(name: name.trimmingCharacters(in: .whitespaces), origin: input)
                             let ok = await viewModel.createConfig(payload: payload)
                             if ok {
-                                ToastManager.shared.showSuccess("Hyperdrive Created", icon: "bolt.horizontal.fill")
+                                ToastManager.shared.showSuccess("Hyperdrive Created")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } else {
@@ -229,7 +228,7 @@ struct CreateHyperdriveSheetView: View {
                             isSaving = false
                         }
                     }
-                    .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || host.trimmingCharacters(in: .whitespaces).isEmpty || database.trimmingCharacters(in: .whitespaces).isEmpty || isSaving)
+                    .disabled(!canSave)
                 }
             }
             .interactiveDismissDisabled(isSaving)

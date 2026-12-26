@@ -1,0 +1,76 @@
+name: Cloudns v2 subpage screenshots
+# Crawls the third-level pages (details, create/edit sheets, nested settings) in demo mode.
+# One module group per job. Round 3 timed out at the 32-minute crawl limit in the zone A,
+# developer A and combined settings/tools groups, so those are split and the crawl limit is 45.
+on:
+  # Manual, or a push whose commit message contains "[子页截图]": the matrix is many macOS
+  # jobs and would otherwise queue ahead of the main CI build on every push.
+  workflow_dispatch:
+  push:
+    branches: [feat/cloudns-v2]
+jobs:
+  subpages:
+    name: subpages (${{ matrix.group }}-${{ matrix.variant }})
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[子页截图]')
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [testZoneSubpagesA1, testZoneSubpagesA2, testZoneSubpagesB, testDeveloperSubpagesA1, testDeveloperSubpagesA1b, testDeveloperSubpagesA2, testDeveloperSubpagesB1, testDeveloperSubpagesB2, testSettingsSubpages1, testSettingsSubpages2, testToolsAndZonesSubpages]
+        variant: [light-orange]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.5
+        run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Pick simulator
+        id: sim
+        run: |
+          mkdir -p reports screenshots
+          xcrun simctl list devices available -j > reports/simulators.json
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          devices = json.load(open("reports/simulators.json"))["devices"]
+          rows = [(runtime, d) for runtime, items in devices.items() if "iOS" in runtime for d in items]
+          rows.sort(key=lambda t: t[0])
+          for name in ["iPhone 17 Pro", "iPhone 16 Pro"]:
+              hits = [d for _, d in rows if d["name"] == name]
+              if hits:
+                  print(f"iphone={hits[-1]['udid']}")
+                  break
+          else:
+              print(f"iphone={[d for _, d in rows if d['name'].startswith('iPhone')][-1]['udid']}")
+          PY
+      - name: Build for UI testing (Debug, simulator)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project Cloudns.xcodeproj -scheme Cloudns \
+            -destination "id=${{ steps.sim.outputs.iphone }}" \
+            -derivedDataPath build-ui CODE_SIGNING_ALLOWED=NO \
+            > reports/ui-build.log 2>&1 || true
+          grep -E "error:" reports/ui-build.log | sort -u | head -40 || true
+          grep -q "TEST BUILD SUCCEEDED" reports/ui-build.log
+      - name: Crawl
+        timeout-minutes: 45
+        run: |
+          TAG="${{ matrix.group }}-${{ matrix.variant }}"
+          VARIANT="${{ matrix.variant }}"
+          TEST_RUNNER_SCREENSHOT_DIR="$PWD/screenshots" TEST_RUNNER_CLOUDNS_THEME="${VARIANT%%-*}" TEST_RUNNER_CLOUDNS_ACCENT="${VARIANT#*-}" \
+          xcodebuild test-without-building \
+            -project Cloudns.xcodeproj -scheme Cloudns \
+            -destination "id=${{ steps.sim.outputs.iphone }}" \
+            -only-testing:CloudnsUITests/SubpageScreenshotTests/${{ matrix.group }} \
+            -derivedDataPath build-ui CODE_SIGNING_ALLOWED=NO \
+            > "reports/ui-$TAG.log" 2>&1 || true
+          grep -E "error:|Test Case .* (passed|failed)|Executed [0-9]+ tests" "reports/ui-$TAG.log" | tail -12 || true
+          ls -1 screenshots | tee "reports/screenshots-$TAG.txt"
+          test "$(ls screenshots | wc -l)" -gt 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: subpages-${{ matrix.group }}-${{ matrix.variant }}
+          path: |
+            screenshots
+            reports
+          retention-days: 30

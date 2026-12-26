@@ -1,24 +1,24 @@
 import SwiftUI
 
 // MARK: - PagesProjectDetailView
+
 // Apple HIG Compliant Cloudflare Pages Project Hub & Top-level Management
 
 struct PagesProjectDetailView: View {
     let accountId: String
-    let project: PagesProject
+    /// Snapshot from the list; the view model replaces it with a fresh fetch.
+    private var project: PagesProject { viewModel.project }
     @StateObject private var viewModel: PagesProjectDetailViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var showingDeleteAlert = false
-    @State private var showingDomainsSheet = false
     @State private var showingBuildConfigSheet = false
-    
+
     init(accountId: String, project: PagesProject) {
         self.accountId = accountId
-        self.project = project
         _viewModel = StateObject(wrappedValue: PagesProjectDetailViewModel(accountId: accountId, project: project))
     }
-    
+
     var body: some View {
         contentView
             .navigationTitle(project.name)
@@ -28,32 +28,20 @@ struct PagesProjectDetailView: View {
                     Menu {
                         if let sub = project.subdomain, let url = URL(string: "https://\(sub)") {
                             Link(destination: url) {
-                                Label("Open Project URL", systemImage: "safari")
+                                Label("Open Project URL", systemImage: AppSymbol.openInSafari)
                             }
                         }
-                        
-                        Button {
-                            showingBuildConfigSheet = true
-                        } label: {
-                            Label("Build Configuration", systemImage: "gearshape")
-                        }
-                        
-                        Button {
-                            showingDomainsSheet = true
-                        } label: {
-                            Label("Custom Domains", systemImage: "globe")
-                        }
-                        
-                        Divider()
-                        
+
+                        // Build Configuration / Custom Domains live in Management
+                        // below; repeating them here was a duplicate entry point.
                         Button(role: .destructive) {
                             HapticManager.impact(.medium)
                             showingDeleteAlert = true
                         } label: {
-                            Label("Delete Project", systemImage: "trash")
+                            Label("Delete Project", systemImage: AppSymbol.delete)
                         }
                     } label: {
-                        Image(systemName: "ellipsis.circle")
+                        Image(systemName: AppSymbol.more)
                     }
                     .accessibilityLabel("More Actions")
                 }
@@ -63,7 +51,7 @@ struct PagesProjectDetailView: View {
                     Task {
                         do {
                             try await PagesService.shared.deletePagesProject(accountId: accountId, projectName: project.name)
-                            ToastManager.shared.showSuccess("Pages Project Deleted", icon: "trash.fill")
+                            ToastManager.shared.showSuccess("Pages Project Deleted")
                             HapticManager.notification(.success)
                             dismiss()
                         } catch {
@@ -74,7 +62,12 @@ struct PagesProjectDetailView: View {
                 }
                 Button("Cancel", role: .cancel) {}
             } message: {
-                Text("Are you sure you want to delete Pages project '\(project.name)'? Deployments and hosted assets will be permanently removed.")
+                Text(
+                    """
+                    Are you sure you want to delete Pages project '\(project.name)'? \
+                    Deployments and hosted assets will be permanently removed.
+                    """
+                )
             }
             .refreshable {
                 await viewModel.fetchProjectDetails()
@@ -87,268 +80,99 @@ struct PagesProjectDetailView: View {
             .onAppear {
                 WidgetDataStore.shared.syncPagesWithAnalytics(project: project, accountId: accountId)
             }
-            .sheet(isPresented: $showingDomainsSheet) {
-                NavigationStack {
-                    PagesDomainsView(accountId: accountId, projectName: project.name, viewModel: viewModel)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { showingDomainsSheet = false }
-                            }
-                        }
-                }
-            }
             .sheet(isPresented: $showingBuildConfigSheet) {
                 PagesBuildConfigEditorView(accountId: accountId, project: project, parentViewModel: viewModel)
             }
     }
-    
+
+    private var headerBadges: [HeaderBadge] {
+        var badges: [HeaderBadge] = []
+        if let branch = project.productionBranch {
+            // A branch name is not a health state; accent, not success green.
+            badges.append(HeaderBadge(verbatim: branch, style: .accent))
+        }
+        return badges
+    }
+
     @ViewBuilder
     private var contentView: some View {
         List {
-            // MARK: - Hero & Project Overview Card
             Section {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: "macwindow")
-                            .font(.title2)
-                            .foregroundStyle(.white)
-                            .frame(width: 44, height: 44)
-                            .background(
-                                LinearGradient(
-                                    colors: [Color.blue, Color.cyan],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .shadow(color: Color.blue.opacity(0.25), radius: 6, x: 0, y: 3)
-                            .accessibilityHidden(true)
-                        
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(project.name)
-                                .font(.title3.weight(.bold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            
-                            HStack(spacing: 6) {
-                                if let branch = project.productionBranch {
-                                    Text(branch)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(.green)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.green.opacity(0.12)))
-                                }
-                                if let cmd = project.buildConfig?.buildCommand, !cmd.isEmpty {
-                                    Text(cmd)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(.purple)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Capsule().fill(Color.purple.opacity(0.12)))
-                                }
-                            }
-                        }
-                    }
-                    
-                    if let sub = project.subdomain, let url = URL(string: "https://\(sub)") {
-                        Divider()
-                        
-                        HStack(spacing: 10) {
-                            Image(systemName: "globe")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Production URL")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                Text("https://\(sub)")
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                            }
-                            
-                            Spacer()
-                            
-                            Button {
-                                copyToClipboard("https://\(sub)", toast: "Production URL Copied")
-                            } label: {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 28, height: 28)
-                                    .background(Color(.tertiarySystemFill))
-                                    .clipShape(Circle())
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .hoverEffect(.highlight)
-                            .accessibilityLabel("Copy Production URL")
-                            
-                            Link(destination: url) {
-                                Image(systemName: "arrow.up.right")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 28, height: 28)
-                                    .background(Color(.tertiarySystemFill))
-                                    .clipShape(Circle())
-                                    .frame(width: 44, height: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .hoverEffect(.highlight)
-                            .accessibilityLabel("Open Production URL")
-                        }
-                    }
-                }
-                .padding(.vertical, 2)
+                ResourceHeaderCard(
+                    systemImage: AppSymbol.pages,
+                    title: project.name,
+                    badges: headerBadges
+                )
+                .cardListRow()
             }
-            
+
+            if let sub = project.subdomain, let url = URL(string: "https://\(sub)") {
+                Section(header: Text("Production URL")) {
+                    ToolCopyValueRow(
+                        value: "https://\(sub)", systemImage: AppSymbol.domain,
+                        toast: "Production URL Copied"
+                    )
+                    FeatureExternalLinkRow(title: "Open Project URL", icon: AppSymbol.externalLink, url: url)
+                }
+            }
+
+            InlineLoadStatusSection(
+                isLoading: viewModel.isLoading,
+                hasFetchedData: viewModel.hasFetchedData,
+                errorMessage: viewModel.errorMessage
+            ) {
+                Task { await viewModel.fetchProjectDetails() }
+            }
+
             // MARK: - Project Details
-            Section(header: Text("Project Details")) {
-                if let branch = project.productionBranch {
-                    HStack {
-                        Label {
-                            Text("Production Branch")
-                                .font(.body)
-                        } icon: {
-                            Image(systemName: "arrow.triangle.branch")
-                                .foregroundStyle(.blue)
-                        }
-                        .foregroundStyle(.primary)
-                        Spacer()
-                        Text(branch)
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
+
+            if project.source?.config?.repoName != nil || project.createdOn != nil {
+                Section(header: Text("Project Details")) {
+                    if let repo = project.source?.config?.repoName {
+                        LabeledValueRow(title: "Repository", value: repo, isTechnical: true)
                     }
-                }
-                
-                if let repo = project.source?.config?.repoName {
-                    HStack {
-                        Label {
-                            Text("Repository")
-                                .font(.body)
-                        } icon: {
-                            Image(systemName: "folder")
-                                .foregroundStyle(.purple)
-                        }
-                        .foregroundStyle(.primary)
-                        Spacer()
-                        Text(repo)
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                
-                if let created = project.createdOn {
-                    HStack {
-                        Label {
-                            Text("Created Date")
-                                .font(.body)
-                        } icon: {
-                            Image(systemName: "calendar")
-                                .foregroundStyle(.orange)
-                        }
-                        .foregroundStyle(.primary)
-                        Spacer()
-                        Text(created.prefix(10))
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.secondary)
+
+                    if let created = project.createdOn {
+                        LabeledValueRow(title: "Created Date", value: String(created.prefix(10)))
                     }
                 }
             }
-            
+
             // MARK: - Features Navigation
+
             Section(header: Text("Management")) {
-                NavigationLink {
+                FeatureLinkRow(title: "Analytics & Metrics", icon: AppSymbol.traffic) {
                     PagesAnalyticsView(accountId: accountId, projectName: project.name)
-                } label: {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "chart.xyaxis.line", color: .purple)
-                        Text("Analytics & Metrics")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                    }
                 }
-                
-                NavigationLink {
+
+                FeatureLinkRow(
+                    title: "Deployments History", icon: AppSymbol.history,
+                    value: viewModel.deployments.isEmpty ? nil : Text("\(viewModel.deployments.count)")
+                ) {
                     PagesDeploymentsListView(accountId: accountId, projectName: project.name, viewModel: viewModel)
-                } label: {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "clock.arrow.circlepath", color: .orange)
-                        Text("Deployments History")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if !viewModel.deployments.isEmpty {
-                            Text("\(viewModel.deployments.count)")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
                 }
-                
-                NavigationLink {
+
+                FeatureLinkRow(
+                    title: "Custom Domains", icon: AppSymbol.domain,
+                    value: viewModel.domains.isEmpty ? nil : Text("\(viewModel.domains.count)")
+                ) {
                     PagesDomainsView(accountId: accountId, projectName: project.name, viewModel: viewModel)
-                } label: {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "globe", color: .blue)
-                        Text("Custom Domains")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        if !viewModel.domains.isEmpty {
-                            Text("\(viewModel.domains.count)")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
                 }
-                
-                NavigationLink {
+
+                FeatureLinkRow(title: "Variables & Secrets", icon: AppSymbol.key) {
                     PagesVariablesView(accountId: accountId, project: project)
-                } label: {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "key.fill", color: .green)
-                        Text("Variables & Secrets")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                    }
                 }
-                
-                NavigationLink {
+
+                FeatureLinkRow(title: "Resource Bindings", icon: AppSymbol.attach) {
                     PagesBindingsView(accountId: accountId, project: project)
-                } label: {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "link.badge.plus", color: .indigo)
-                        Text("Resource Bindings")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                    }
                 }
-                
-                Button {
+
+                FeatureButtonRow(
+                    title: "Build Configuration", icon: AppSymbol.dnsSettings,
+                    trailing: { RowChevron() }
+                ) {
                     showingBuildConfigSheet = true
-                } label: {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "gearshape.fill", color: .orange)
-                        Text("Build Configuration")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.tertiary)
-                            .accessibilityHidden(true)
-                    }
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
             }
         }
         .listStyle(.insetGrouped)

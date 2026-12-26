@@ -1,0 +1,55 @@
+name: Cloudns v2 widget snapshots
+# Renders every widget view at its device size into contact sheets (light/dark, default/xxxL text,
+# typical/stress data) with the CloudnsWidgetSnapshots test target. Runs when widget code changes, or manually.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "CloudnsWidgets/**"
+      - "CloudnsWidgetSnapshots/**"
+      - ".github/workflows/widgetshots.yml"
+jobs:
+  widget-snapshots:
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.5
+        run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Pick simulator
+        id: sim
+        run: |
+          mkdir -p reports widget-snapshots
+          xcrun simctl list devices available -j > reports/simulators.json
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          devices = json.load(open("reports/simulators.json"))["devices"]
+          rows = [(runtime, d) for runtime, items in devices.items() if "iOS" in runtime for d in items]
+          rows.sort(key=lambda t: t[0])
+          for name in ["iPhone 17 Pro", "iPhone 16 Pro"]:
+              hits = [d for _, d in rows if d["name"] == name]
+              if hits:
+                  print(f"iphone={hits[-1]['udid']}")
+                  break
+          else:
+              print(f"iphone={[d for _, d in rows if d['name'].startswith('iPhone')][-1]['udid']}")
+          PY
+      - name: Render widget sheets
+        run: |
+          TEST_RUNNER_SNAPSHOT_DIR="$PWD/widget-snapshots" \
+          xcodebuild test \
+            -project Cloudns.xcodeproj -scheme CloudnsWidgetSnapshots \
+            -destination "id=${{ steps.sim.outputs.iphone }}" \
+            -derivedDataPath build-snap CODE_SIGNING_ALLOWED=NO \
+            > reports/widget-snapshots.log 2>&1 || true
+          grep -E "error:|Test .* (passed|failed)|TEST (SUCCEEDED|FAILED)" reports/widget-snapshots.log | sort -u | tail -40 || true
+          ls -1 widget-snapshots | tee reports/widget-snapshots.txt
+          test "$(ls widget-snapshots | wc -l)" -gt 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: widget-snapshots
+          path: |
+            widget-snapshots
+            reports
+          retention-days: 30

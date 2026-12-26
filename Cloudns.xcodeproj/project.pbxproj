@@ -53,6 +53,7 @@
 		9B4D3043302B13D000DDAA76 /* CloudnsTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CloudnsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9B4D304D302B13D000DDAA76 /* CloudnsUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CloudnsUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		9BAA00010000000000000009 /* CloudnsWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = CloudnsWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		9BAA00010000000000000031 /* CloudnsWidgetSnapshots.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CloudnsWidgetSnapshots.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -69,6 +70,15 @@
 				Info.plist,
 			);
 			target = 9B4D3030302B13CD00DDAA76 /* Cloudns */;
+		};
+		9BAA00010000000000000039 /* Exceptions for "CloudnsWidgets" folder in "CloudnsWidgetSnapshots" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				CloudnsWidgets.entitlements,
+				CloudnsWidgetsBundle.swift,
+				Info.plist,
+			);
+			target = 9BAA00010000000000000030 /* CloudnsWidgetSnapshots */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -95,8 +105,14 @@
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
 				9BAA00010000000000000020 /* Exceptions for "CloudnsWidgets" folder in "CloudnsWidgets" target */,
+				9BAA00010000000000000039 /* Exceptions for "CloudnsWidgets" folder in "CloudnsWidgetSnapshots" target */,
 			);
 			path = CloudnsWidgets;
+			sourceTree = "<group>";
+		};
+		9BAA00010000000000000038 /* CloudnsWidgetSnapshots */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = CloudnsWidgetSnapshots;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -130,6 +146,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		9BAA00010000000000000033 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -140,6 +163,7 @@
 				9BAA00010000000000000008 /* CloudnsWidgets */,
 				9B4D3046302B13D000DDAA76 /* CloudnsTests */,
 				9B4D3050302B13D000DDAA76 /* CloudnsUITests */,
+				9BAA00010000000000000038 /* CloudnsWidgetSnapshots */,
 				9B4D3032302B13CD00DDAA76 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -151,6 +175,7 @@
 				9BAA00010000000000000009 /* CloudnsWidgets.appex */,
 				9B4D3043302B13D000DDAA76 /* CloudnsTests.xctest */,
 				9B4D304D302B13D000DDAA76 /* CloudnsUITests.xctest */,
+				9BAA00010000000000000031 /* CloudnsWidgetSnapshots.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -251,6 +276,29 @@
 			productReference = 9BAA00010000000000000009 /* CloudnsWidgets.appex */;
 			productType = "com.apple.product-type.app-extension";
 		};
+		9BAA00010000000000000030 /* CloudnsWidgetSnapshots */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 9BAA00010000000000000035 /* Build configuration list for PBXNativeTarget "CloudnsWidgetSnapshots" */;
+			buildPhases = (
+				9BAA00010000000000000032 /* Sources */,
+				9BAA00010000000000000033 /* Frameworks */,
+				9BAA00010000000000000034 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				9BAA00010000000000000008 /* CloudnsWidgets */,
+				9BAA00010000000000000038 /* CloudnsWidgetSnapshots */,
+			);
+			name = CloudnsWidgetSnapshots;
+			packageProductDependencies = (
+			);
+			productName = CloudnsWidgetSnapshots;
+			productReference = 9BAA00010000000000000031 /* CloudnsWidgetSnapshots.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -273,6 +321,9 @@
 						TestTargetID = 9B4D3030302B13CD00DDAA76;
 					};
 					9BAA00010000000000000001 = {
+						CreatedOnToolsVersion = 26.3;
+					};
+					9BAA00010000000000000030 = {
 						CreatedOnToolsVersion = 26.3;
 					};
 				};
@@ -306,6 +357,7 @@
 				9BAA00010000000000000001 /* CloudnsWidgets */,
 				9B4D3042302B13D000DDAA76 /* CloudnsTests */,
 				9B4D304C302B13D000DDAA76 /* CloudnsUITests */,
+				9BAA00010000000000000030 /* CloudnsWidgetSnapshots */,
 			);
 		};
 /* End PBXProject section */
@@ -333,6 +385,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		9BAA00010000000000000004 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9BAA00010000000000000034 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -388,6 +447,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		9BAA00010000000000000002 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9BAA00010000000000000032 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -769,6 +835,46 @@
 			};
 			name = Release;
 		};
+		9BAA00010000000000000036 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lbyan.CloudnsWidgetSnapshots;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		9BAA00010000000000000037 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.lbyan.CloudnsWidgetSnapshots;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				STRING_CATALOG_GENERATE_SYMBOLS = NO;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_EMIT_LOC_STRINGS = NO;
+				SWIFT_STRICT_CONCURRENCY = complete;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -813,6 +919,15 @@
 			buildConfigurations = (
 				9BAA00010000000000000006 /* Debug */,
 				9BAA00010000000000000007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		9BAA00010000000000000035 /* Build configuration list for PBXNativeTarget "CloudnsWidgetSnapshots" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9BAA00010000000000000036 /* Debug */,
+				9BAA00010000000000000037 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

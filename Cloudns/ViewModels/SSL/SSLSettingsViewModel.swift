@@ -1,6 +1,6 @@
+import Combine
 import Foundation
 import SwiftUI
-import Combine
 
 @MainActor
 final class SSLSettingsViewModel: BaseLoadableViewModel {
@@ -8,24 +8,26 @@ final class SSLSettingsViewModel: BaseLoadableViewModel {
     @Published var alwaysUseHTTPS: Bool = false
     @Published var automaticHTTPSRewrites: Bool = false
     @Published var minTLSVersion: String = "1.0"
-    @Published var tls13: Bool = false
+    @Published var tls13: TLS13Mode = .off
+    /// Set when the zone reported 0-RTT, so switching TLS 1.3 off and on again restores it.
+    private var tls13HadZeroRTT = false
     @Published var opportunisticEncryption: Bool = false
     @Published var opportunisticOnion: Bool = false
-    
+
     // HSTS
     @Published var hstsEnabled: Bool = false
     @Published var hstsMaxAge: Int = 0
     @Published var hstsIncludeSubdomains: Bool = false
     @Published var hstsNoSniff: Bool = false
     @Published var hstsPreload: Bool = false
-    
+
     private let certService: CertificateServiceProtocol
-    
+
     init(certService: CertificateServiceProtocol = CertificateService.shared) {
         self.certService = certService
         super.init()
     }
-    
+
     func fetchSettings(zoneId: String) async {
         await executeLoadingTask {
             let res = try await self.certService.getSSLSettings(zoneId: zoneId)
@@ -34,6 +36,7 @@ final class SSLSettingsViewModel: BaseLoadableViewModel {
             self.automaticHTTPSRewrites = res.automaticHTTPSRewrites
             self.minTLSVersion = res.minTLSVersion
             self.tls13 = res.tls13
+            self.tls13HadZeroRTT = res.tls13 == .zeroRTT
             self.opportunisticEncryption = res.opportunisticEncryption
             self.opportunisticOnion = res.opportunisticOnion
             self.hstsEnabled = res.hsts.enabled
@@ -44,13 +47,13 @@ final class SSLSettingsViewModel: BaseLoadableViewModel {
             self.hasFetchedData = true
         }
     }
-    
+
     func updateSSLMode(zoneId: String, mode: String) async {
         let previous = self.sslMode
         self.sslMode = mode
         HapticManager.impact(.medium)
         do {
-            try await certService.updateSSLMode(zoneId: zoneId, mode: mode)
+            self.sslMode = try await certService.updateSSLMode(zoneId: zoneId, mode: mode)
             await SWRCacheStore.shared.remove(forKey: SWRCacheStore.accountScopedKey("zone_details_\(zoneId)"))
             NotificationCenter.default.post(name: .zoneUpdated, object: nil, userInfo: ["zoneId": zoneId])
         } catch {
@@ -58,97 +61,94 @@ final class SSLSettingsViewModel: BaseLoadableViewModel {
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateAlwaysUseHTTPS(zoneId: String, isOn: Bool) async {
         let previous = self.alwaysUseHTTPS
         self.alwaysUseHTTPS = isOn
         HapticManager.impact(.medium)
         do {
-            try await certService.updateAlwaysUseHTTPS(zoneId: zoneId, isOn: isOn)
-            ToastManager.shared.showSuccess(isOn ? LocalizedStringKey("Always Use H T T P S Enabled") : LocalizedStringKey("Always Use H T T P S Disabled"))
+            self.alwaysUseHTTPS = try await certService.updateAlwaysUseHTTPS(zoneId: zoneId, isOn: isOn)
         } catch {
             self.alwaysUseHTTPS = previous
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateAutomaticHTTPSRewrites(zoneId: String, isOn: Bool) async {
         let previous = self.automaticHTTPSRewrites
         self.automaticHTTPSRewrites = isOn
         HapticManager.impact(.medium)
         do {
-            try await certService.updateAutomaticHTTPSRewrites(zoneId: zoneId, isOn: isOn)
-            ToastManager.shared.showSuccess(isOn ? LocalizedStringKey("Automatic H T T P S Rewrites Enabled") : LocalizedStringKey("Automatic H T T P S Rewrites Disabled"))
+            self.automaticHTTPSRewrites = try await certService.updateAutomaticHTTPSRewrites(zoneId: zoneId, isOn: isOn)
         } catch {
             self.automaticHTTPSRewrites = previous
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateMinTLSVersion(zoneId: String, version: String) async {
         let previous = self.minTLSVersion
         self.minTLSVersion = version
         HapticManager.impact(.medium)
         do {
-            try await certService.updateMinTLSVersion(zoneId: zoneId, version: version)
+            self.minTLSVersion = try await certService.updateMinTLSVersion(zoneId: zoneId, version: version)
         } catch {
             self.minTLSVersion = previous
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateTLS13(zoneId: String, isOn: Bool) async {
         let previous = self.tls13
-        self.tls13 = isOn
+        let target = TLS13Mode.target(enabling: isOn, previous: previous, keepZeroRTT: tls13HadZeroRTT)
+        self.tls13 = target
         HapticManager.impact(.medium)
         do {
-            try await certService.updateTLS13(zoneId: zoneId, isOn: isOn)
-            ToastManager.shared.showSuccess(isOn ? LocalizedStringKey("T L S13 Enabled") : LocalizedStringKey("T L S13 Disabled"))
+            self.tls13 = try await certService.updateTLS13(zoneId: zoneId, mode: target)
         } catch {
             self.tls13 = previous
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateOpportunisticEncryption(zoneId: String, isOn: Bool) async {
         let previous = self.opportunisticEncryption
         self.opportunisticEncryption = isOn
         HapticManager.impact(.medium)
         do {
-            try await certService.updateOpportunisticEncryption(zoneId: zoneId, isOn: isOn)
-            ToastManager.shared.showSuccess(isOn ? LocalizedStringKey("Opportunistic Encryption Enabled") : LocalizedStringKey("Opportunistic Encryption Disabled"))
+            self.opportunisticEncryption = try await certService.updateOpportunisticEncryption(zoneId: zoneId, isOn: isOn)
         } catch {
             self.opportunisticEncryption = previous
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateOpportunisticOnion(zoneId: String, isOn: Bool) async {
         let previous = self.opportunisticOnion
         self.opportunisticOnion = isOn
         HapticManager.impact(.medium)
         do {
-            try await certService.updateOpportunisticOnion(zoneId: zoneId, isOn: isOn)
+            self.opportunisticOnion = try await certService.updateOpportunisticOnion(zoneId: zoneId, isOn: isOn)
             ToastManager.shared.showSuccess(isOn ? LocalizedStringKey("Opportunistic Onion Enabled") : LocalizedStringKey("Opportunistic Onion Disabled"))
         } catch {
             self.opportunisticOnion = previous
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateHSTS(zoneId: String, enabled: Bool, maxAge: Int, subdomains: Bool, nosniff: Bool, preload: Bool = false) async {
         let prevEnabled = self.hstsEnabled
         let prevMaxAge = self.hstsMaxAge
         let prevSubdomains = self.hstsIncludeSubdomains
         let prevNosniff = self.hstsNoSniff
         let prevPreload = self.hstsPreload
-        
+
         self.hstsEnabled = enabled
         self.hstsMaxAge = maxAge
         self.hstsIncludeSubdomains = subdomains
         self.hstsNoSniff = nosniff
         self.hstsPreload = preload
-        
+
         HapticManager.impact(.medium)
         do {
             try await certService.updateHSTS(zoneId: zoneId, enabled: enabled, maxAge: maxAge, subdomains: subdomains, nosniff: nosniff, preload: preload)

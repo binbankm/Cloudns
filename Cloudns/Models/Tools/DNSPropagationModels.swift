@@ -1,65 +1,56 @@
 import Foundation
 
-// MARK: - Global DNS Propagation Models
+// MARK: - DNS Propagation Models
 
+/// One public resolver's answer. Resolvers are anycast services, so the node is the provider —
+/// no city or region is claimed for where the answer came from.
 public struct DNSPropagationNode: Identifiable, Equatable, Sendable {
-    public let id = UUID()
-    public let regionName: String
-    public let locationCity: String
-    public let countryFlag: String
+    public var id: String { provider }
     public let provider: String
-    public let endpointUrl: String
-    public let resolvedIPs: [String]
+    public let endpointHost: String
+    public let resolvedRecords: [String]
     public let latencyMs: Double?
     public let status: NodeStatus
-    
+
     public enum NodeStatus: String, Sendable {
-        case pending = "Pending"
-        case resolved = "Matched"
-        case mismatch = "Divergent"
-        case failed = "Failed"
+        /// Returns the expected value, or agrees with the majority of resolvers.
+        case matched
+        /// Answers, but with a different value than expected / than the majority.
+        case divergent
+        /// No usable answer (transport failure, DNS error, or empty answer).
+        case failed
     }
-    
+
     public init(
-        regionName: String,
-        locationCity: String,
-        countryFlag: String,
         provider: String,
-        endpointUrl: String,
-        resolvedIPs: [String] = [],
+        endpointHost: String,
+        resolvedRecords: [String] = [],
         latencyMs: Double? = nil,
-        status: NodeStatus = .pending
+        status: NodeStatus = .failed
     ) {
-        self.regionName = regionName
-        self.locationCity = locationCity
-        self.countryFlag = countryFlag
         self.provider = provider
-        self.endpointUrl = endpointUrl
-        self.resolvedIPs = resolvedIPs
+        self.endpointHost = endpointHost
+        self.resolvedRecords = resolvedRecords
         self.latencyMs = latencyMs
         self.status = status
     }
 }
 
 public struct DNSPropagationResult: Equatable, Sendable {
-    public let domain: String
-    public let recordType: String
     public let nodes: [DNSPropagationNode]
-    public let expectedIP: String?
-    
+    public let expectedValue: String?
+
     public var matchedCount: Int {
-        nodes.filter { $0.status == .resolved }.count
+        nodes.filter { $0.status == .matched }.count
     }
-    
+
     public var propagationPercent: Int {
         guard !nodes.isEmpty else { return 0 }
-        return Int((Double(matchedCount) / Double(nodes.count)) * 100.0)
+        return Int((Double(matchedCount) / Double(nodes.count)) * 100)
     }
-    
-    public init(domain: String, recordType: String, nodes: [DNSPropagationNode], expectedIP: String? = nil) {
-        self.domain = domain
-        self.recordType = recordType
+
+    public init(nodes: [DNSPropagationNode], expectedValue: String? = nil) {
         self.nodes = nodes
-        self.expectedIP = expectedIP
+        self.expectedValue = expectedValue
     }
 }

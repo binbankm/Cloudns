@@ -1,72 +1,53 @@
 import SwiftUI
 
 // MARK: - DurableObjectNamespaceDetailView
+
 // Apple HIG Compliant Cloudflare Durable Objects Namespace Detail & Instance Inspector
 
 struct DurableObjectNamespaceDetailView: View {
     let accountId: String
     let namespace: DurableObjectNamespace
-    
+
     @State private var objects: [DurableObjectInstance] = []
     @State private var nextCursor: String?
     @State private var isLoading = false
+    @State private var isLoadingMore = false
     @State private var errorMessage: String?
-    
+
     var body: some View {
         List {
+            Section {
+                ResourceHeaderCard(
+                    systemImage: AppSymbol.durableObjects,
+                    title: namespace.displayName
+                )
+                .cardListRow()
+            }
+
             Section(header: Text("Namespace Details")) {
-                LabeledContent("Namespace ID") {
-                    Text(namespace.id)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                }
-                .contextMenu {
-                    Button {
-                        copyToClipboard(namespace.id, toast: "Namespace ID Copied")
-                    } label: {
-                        Label("Copy Namespace ID", systemImage: "doc.on.doc")
-                    }
-                }
-                
+                LabeledValueRow(title: "Namespace ID", value: namespace.id, isTechnical: true)
+
                 if let scr = namespace.script {
-                    LabeledContent("Bound Worker Script") {
-                        Text(scr)
-                            .font(.subheadline.monospaced())
-                    }
+                    LabeledValueRow(title: "Bound Worker Script", value: scr, isTechnical: true)
                 }
-                
+
                 if let cls = namespace.class {
-                    HStack {
-                        Text("Exported Class")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(cls)
-                            .font(.subheadline)
-                    }
+                    LabeledValueRow(title: "Exported Class", value: cls, isTechnical: true)
                 }
             }
-            
-            Section(header: Text("Active Instances (\(objects.count))"), footer: Text("Instances are spun up on-demand at the edge nearest to incoming coordination requests.")) {
+
+            Section {
                 if isLoading && objects.isEmpty {
-                    HStack {
-                        Spacer()
-                        ProgressView("Loading instances…")
-                        Spacer()
-                    }
-                    .padding(.vertical, 8)
+                    ToolLoadingRow(message: "Loading instances…")
                 } else if let err = errorMessage, objects.isEmpty {
                     HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(verbatim: err)
-                            .font(.caption)
-                            .foregroundStyle(.red)
+                        Image(systemName: AppSymbol.warning)
+                            .foregroundStyle(StatusTone.error.textColor)
+                            .accessibilityHidden(true)
+                        ErrorMessageText(err, font: .caption, alignment: .leading)
                     }
                 } else if objects.isEmpty {
-                    Text("No active instances discovered in this namespace.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    InlineEmptyRow("No active instances discovered in this namespace.")
                 } else {
                     ForEach(objects) { obj in
                         instanceRow(obj)
@@ -74,11 +55,29 @@ struct DurableObjectNamespaceDetailView: View {
                                 Button {
                                     copyToClipboard(obj.id, toast: "Instance ID Copied")
                                 } label: {
-                                    Label("Copy Instance ID", systemImage: "doc.on.doc")
+                                    Label("Copy Instance ID", systemImage: AppSymbol.copy)
                                 }
                             }
                     }
+
+                    if nextCursor != nil {
+                        FeatureButtonRow(
+                            title: "Load More", icon: AppSymbol.refresh,
+                            trailing: { if isLoadingMore { ProgressView() } }
+                        ) {
+                            Task { await loadMore() }
+                        }
+                        .disabled(isLoadingMore)
+                    }
+
+                    if let err = errorMessage, !objects.isEmpty {
+                        ErrorMessageText(err, font: .caption, alignment: .leading)
+                    }
                 }
+            } header: {
+                Text("Active Instances (\(objects.count))")
+            } footer: {
+                FeatureFooter(text: "Instances are spun up on-demand at the edge nearest to incoming coordination requests.")
             }
         }
         .listStyle(.insetGrouped)
@@ -91,33 +90,22 @@ struct DurableObjectNamespaceDetailView: View {
             await fetchObjects()
         }
     }
-    
+
     @ViewBuilder
     private func instanceRow(_ obj: DurableObjectInstance) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "circle.circle.fill")
-                .foregroundStyle(obj.hasStoredData == true ? .green : .secondary)
-                .font(.caption)
-                .accessibilityHidden(true)
-            
-            Text(obj.id)
-                .font(.caption.monospaced())
-                .foregroundStyle(.primary)
-            
-            Spacer()
-            
+        IconListRow(
+            title: Text(verbatim: obj.id),
+            systemImage: AppSymbol.durableObjects,
+            // Unknown stored-data state is not "inactive".
+            isActive: obj.hasStoredData != false,
+            tone: obj.hasStoredData == true ? .success : nil
+        ) {
             if obj.hasStoredData == true {
-                Text("Persistent Data")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.green)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.green.opacity(0.12)))
+                Text("Persistent Data").capsuleBadge(.success)
             }
         }
-        .padding(.vertical, 2)
     }
-    
+
     private func fetchObjects() async {
         isLoading = true
         errorMessage = nil
@@ -129,5 +117,22 @@ struct DurableObjectNamespaceDetailView: View {
             self.errorMessage = error.localizedDescription
         }
         isLoading = false
+    }
+
+    private func loadMore() async {
+        guard let cursor = nextCursor, !isLoadingMore else { return }
+        isLoadingMore = true
+        errorMessage = nil
+        do {
+            let res = try await DurableObjectService.shared.listDOObjects(
+                accountId: accountId, namespaceId: namespace.id, cursor: cursor
+            )
+            let known = Set(objects.map(\.id))
+            objects.append(contentsOf: res.items.filter { !known.contains($0.id) })
+            nextCursor = res.cursor
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+        isLoadingMore = false
     }
 }

@@ -1,20 +1,22 @@
 import SwiftUI
 
 // MARK: - WorkersAIView
+
 // Apple HIG Compliant Cloudflare Workers AI Catalog & Playground
 
 struct WorkersAIView: View {
     let accountId: String
     @StateObject private var viewModel: WorkersAIViewModel
     @State private var selectedModelForPlayground: AIModel?
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: WorkersAIViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(summary: "Serverless LLM & vision model inference")
             if !viewModel.filteredModels.isEmpty {
                 ForEach(viewModel.groupedModels.keys.sorted(), id: \.self) { taskName in
                     if let list = viewModel.groupedModels[taskName], !list.isEmpty {
@@ -31,13 +33,13 @@ struct WorkersAIView: View {
                                     Button {
                                         copyToClipboard(model.modelPath, toast: "Model Path Copied")
                                     } label: {
-                                        Label("Copy Model Path", systemImage: "doc.on.doc")
+                                        Label("Copy Model Path", systemImage: AppSymbol.copy)
                                     }
-                                    
+
                                     Button {
                                         selectedModelForPlayground = model
                                     } label: {
-                                        Label("Open Playground", systemImage: "play.circle")
+                                        Label("Open Playground", systemImage: AppSymbol.resume)
                                     }
                                 }
                             }
@@ -64,9 +66,11 @@ struct WorkersAIView: View {
             await viewModel.fetchModels()
         }
         .listState(
+            isLoading: !viewModel.hasFetchedData && viewModel.isLoading,
+            loadingMessage: "Loading AI Models…",
             isEmpty: viewModel.hasFetchedData && viewModel.models.isEmpty,
             emptyTitle: "No Models Found",
-            emptySystemImage: "brain",
+            emptySystemImage: AppSymbol.ai,
             emptyDescription: "Unable to retrieve Workers AI model catalog.",
             emptyActionTitle: "Retry",
             emptyAction: { Task { await viewModel.fetchModels() } },
@@ -81,70 +85,48 @@ struct WorkersAIView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private func categoryHeader(_ rawName: String, count: Int) -> some View {
         HStack(spacing: 8) {
-            Image(systemName: iconForTask(rawName))
+            Image(systemName: ListRowIcon.outline(of: iconForTask(rawName)))
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(.purple)
-            
+                .foregroundStyle(.tint)
+
             Text(localizedTaskName(rawName))
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(.secondary)
-            
+
             Spacer()
-            
+
             Text("\(count)")
-                .font(.caption2.monospacedDigit().weight(.semibold))
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color(.tertiarySystemFill))
-                .clipShape(Capsule())
-                .foregroundStyle(.secondary)
+                .monospacedDigit()
+                .capsuleBadge(.neutral)
         }
     }
-    
+
     @ViewBuilder
     private func modelRow(_ model: AIModel) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            ListRowIcon(icon: iconForTask(model.taskName), color: .purple)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(model.shortName)
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    
-                    if let vendor = vendorFromModel(model) {
-                        Text(vendor)
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color(.tertiarySystemFill))
-                            .foregroundStyle(.secondary)
-                            .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                    }
-                }
-                
-                if let desc = model.description, !desc.isEmpty {
-                    Text(desc)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
+        HStack(spacing: 8) {
+            IconListRow(
+                title: Text(verbatim: model.shortName),
+                subtitle: modelDescription(model),
+                systemImage: iconForTask(model.taskName)
+            ) {
+                if let vendor = vendorFromModel(model) {
+                    Text(verbatim: vendor)
+                        .capsuleBadge(.neutral)
                 }
             }
-            
-            Spacer(minLength: 8)
-            
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
+            RowChevron()
         }
-        .padding(.vertical, 2)
     }
-    
+
+    private func modelDescription(_ model: AIModel) -> Text? {
+        guard let desc = model.description, !desc.isEmpty else { return nil }
+        return Text(verbatim: desc)
+    }
+
     private func vendorFromModel(_ model: AIModel) -> String? {
         let parts = model.modelPath.split(separator: "/")
         if parts.count >= 2 {
@@ -155,7 +137,7 @@ struct WorkersAIView: View {
         }
         return nil
     }
-    
+
     private func localizedTaskName(_ raw: String) -> LocalizedStringKey {
         let lower = raw.lowercased()
         if lower.contains("speech") || lower.contains("audio") {
@@ -173,46 +155,52 @@ struct WorkersAIView: View {
         }
         return LocalizedStringKey(raw.capitalized)
     }
-    
+
     private func iconForTask(_ task: String) -> String {
         let lower = task.lowercased()
+        // Most specific first: "Text Embeddings", "Text-to-Image" and "Translation" also contain "text".
         if lower.contains("speech") || lower.contains("audio") {
-            return "waveform"
-        } else if lower.contains("text") || lower.contains("generation") {
-            return "bubble.left.and.bubble.right.fill"
-        } else if lower.contains("image") {
-            return "photo.fill"
+            return AppSymbol.waveform
         } else if lower.contains("embed") {
-            return "point.3.connected.trianglepath.dotted"
+            return AppSymbol.embedding
+        } else if lower.contains("image") {
+            return AppSymbol.image
         } else if lower.contains("translation") {
-            return "character.bubble.fill"
+            return AppSymbol.translate
+        } else if lower.contains("text") || lower.contains("generation") {
+            return AppSymbol.chat
         }
-        return "sparkles"
+        return AppSymbol.sparkles
     }
 }
 
 // MARK: - WorkersAIPlaygroundSheetView (Inlined & Cohesive)
 
 struct WorkersAIPlaygroundSheetView: View {
+    @Environment(\.themeAccent) private var themeAccent
+    @Environment(\.themeOnAccent) private var themeOnAccent
     @ObservedObject var viewModel: WorkersAIViewModel
     let model: AIModel
     @Environment(\.dismiss) private var dismiss
-    
+
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 ScrollView {
                     LazyVStack(spacing: 12) {
                         if viewModel.chatMessages.isEmpty {
-                            VStack(spacing: 8) {
-                                Image(systemName: "brain.head.profile")
-                                    .font(.system(size: 40).weight(.medium))
-                                    .foregroundStyle(.purple)
+                            // Chat welcome: same shape as NativeEmptyStateView, but the model
+                            // name/description are verbatim API text, so it cannot use that
+                            // component's LocalizedStringKey title/description.
+                            VStack(spacing: 12) {
+                                Image(systemName: ListRowIcon.outline(of: AppSymbol.ai))
+                                    .font(IconStyle.emptyStateFont)
+                                    .foregroundStyle(.secondary)
                                     .padding(.top, 24)
-                                
+
                                 Text(model.shortName)
                                     .font(.headline)
-                                
+
                                 if let desc = model.description {
                                     Text(desc)
                                         .font(.subheadline)
@@ -229,16 +217,16 @@ struct WorkersAIPlaygroundSheetView: View {
                                         Text(msg.content)
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 10)
-                                            .background(Color.accentColor)
-                                            .foregroundStyle(.white)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                            .background(themeAccent)
+                                            .foregroundStyle(themeOnAccent)
+                                            .clipShape(RoundedRectangle(cornerRadius: CardStyle.fieldCornerRadius, style: .continuous))
                                     } else {
                                         Text(msg.content)
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 10)
                                             .background(Color(uiColor: .secondarySystemGroupedBackground))
-                                            .foregroundStyle(msg.isError ? .red : .primary)
-                                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                            .foregroundStyle(msg.isError ? StatusTone.error.textColor : .primary)
+                                            .clipShape(RoundedRectangle(cornerRadius: CardStyle.fieldCornerRadius, style: .continuous))
                                         Spacer()
                                     }
                                 }
@@ -248,9 +236,9 @@ struct WorkersAIPlaygroundSheetView: View {
                     }
                     .padding(.vertical, 16)
                 }
-                
+
                 Divider()
-                
+
                 HStack(spacing: 10) {
                     TextField("Ask \(model.shortName)…", text: $viewModel.promptInput)
                         .textFieldStyle(.roundedBorder)
@@ -258,19 +246,23 @@ struct WorkersAIPlaygroundSheetView: View {
                         .onSubmit {
                             Task { await viewModel.sendMessage(model: model.modelPath) }
                         }
-                    
+
                     Button {
                         Task { await viewModel.sendMessage(model: model.modelPath) }
                     } label: {
                         if viewModel.isSendingMessage {
                             ProgressView()
                         } else {
-                            Image(systemName: "arrow.up.circle.fill")
+                            Image(systemName: AppSymbol.produce)
                                 .font(.title2)
-                                .foregroundStyle(viewModel.promptInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? Color(.tertiaryLabel) : Color.accentColor)
+                                .foregroundStyle(
+                                    viewModel.promptInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                        ? Color(.tertiaryLabel) : themeAccent
+                                )
                         }
                     }
                     .disabled(viewModel.promptInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || viewModel.isSendingMessage)
+                    .accessibilityLabel(Text("Send"))
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
@@ -279,11 +271,21 @@ struct WorkersAIPlaygroundSheetView: View {
             .navigationTitle(model.shortName)
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
+            .onAppear { viewModel.beginPlayground(model: model.modelPath) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Close") { dismiss() }
                         .font(.body.weight(.semibold))
-                        .foregroundStyle(Color.accentColor)
+                        .foregroundStyle(themeAccent)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        viewModel.clearChat()
+                    } label: {
+                        Image(systemName: AppSymbol.delete)
+                    }
+                    .accessibilityLabel("Clear")
+                    .disabled(viewModel.chatMessages.isEmpty)
                 }
             }
         }

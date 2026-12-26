@@ -2,29 +2,44 @@ import SwiftUI
 
 // MARK: - Theme Color Picker View (Apple HIG)
 
+private let themeContrastNote: LocalizedStringKey =
+    "Every color keeps text and controls at a 4.5:1 contrast or more in light and dark mode. Status colors (green, orange, red) never change with the theme."
+
 struct ThemeColorPickerView: View {
     @ObservedObject private var themeManager = ThemeManager.shared
-    @State private var customColor: Color = .orange
-    
+    @State private var customColor: Color
+
+    /// The colour wheel starts from the colour in use (the raw custom colour when custom is
+    /// active), set once here so opening the page cannot trip `onChange` into switching themes.
+    @MainActor
+    init() {
+        let manager = ThemeManager.shared
+        _customColor = State(
+            initialValue: manager.currentColor == .custom ? manager.customColor : manager.currentColor.color
+        )
+    }
+
     private let columns = [
-        GridItem(.adaptive(minimum: 72, maximum: 100), spacing: 16)
+        GridItem(.adaptive(minimum: 72, maximum: 100), spacing: LayoutSpacing.page)
     ]
-    
+
     private var presetThemes: [AppThemeColor] {
         AppThemeColor.allCases.filter { $0 != .custom }
     }
-    
+
     var body: some View {
-        Form {
+        List {
             Section {
-                LazyVGrid(columns: columns, spacing: 16) {
+                LazyVGrid(columns: columns, spacing: LayoutSpacing.page) {
                     // 1. Preset Classic Themes (9 Colors)
                     ForEach(presetThemes) { theme in
                         Button {
+                            // Re-tapping the current color changes nothing, so no toast either.
+                            guard themeManager.currentColor != theme else { return }
                             HapticManager.impact(.light)
                             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                                 themeManager.setThemeColor(theme)
-                                ToastManager.shared.showSuccess("Theme Color Updated", icon: "paintpalette.fill")
+                                ToastManager.shared.showSuccess("Theme Color Updated")
                             }
                         } label: {
                             VStack(spacing: 8) {
@@ -33,17 +48,17 @@ struct ThemeColorPickerView: View {
                                         .fill(theme.color)
                                         .frame(width: 48, height: 48)
                                         .shadow(color: theme.color.opacity(0.3), radius: 4, x: 0, y: 2)
-                                    
+
                                     if themeManager.currentColor == theme {
-                                        Image(systemName: "checkmark")
+                                        Image(systemName: AppSymbol.select)
                                             .font(.headline.weight(.bold))
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(theme.onAccentColor)
                                             .transition(.scale.combined(with: .opacity))
                                     }
                                 }
-                                
+
                                 Text(theme.displayName)
-                                    .font(.caption2.weight(themeManager.currentColor == theme ? .bold : .medium))
+                                    .font(.caption.weight(themeManager.currentColor == theme ? .bold : .medium))
                                     .foregroundStyle(themeManager.currentColor == theme ? .primary : .secondary)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.8)
@@ -54,9 +69,10 @@ struct ThemeColorPickerView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(theme.displayName)
+                        .accessibilityAddTraits(themeManager.currentColor == theme ? [.isSelected] : [])
                         .accessibilityHint(themeManager.currentColor == theme ? "Currently selected theme color" : "Double tap to set as theme color")
                     }
-                    
+
                     // 2. Custom Color Spectrum Wheel Disc (10th Item)
                     customColorWheelItem
                 }
@@ -64,59 +80,85 @@ struct ThemeColorPickerView: View {
             } header: {
                 Text("Accent Color")
             } footer: {
-                Text("Controls the global accent color across navigation bars, tabs, toggles, buttons, and interactive controls.")
+                SectionFootnote(
+                    text: "Controls the global accent color across navigation bars, tabs, toggles, buttons, and interactive controls."
+                )
             }
-            
-            Section("Preview") {
+
+            Section {
+                // Preview only: the sample controls must not take taps or VoiceOver focus.
                 HStack(spacing: 12) {
+                    // The preview uses the same global theme tint as the rest of the app.
                     Button("Solid Button") {}
-                        .buttonStyle(.borderedProminent)
-                        .tint(themeManager.currentColor.color)
-                    
+                        .lineLimit(1)
+                        .fixedSize()
+                        .accentProminentButton()
+
                     Button("Bordered") {}
+                        .lineLimit(1)
+                        .fixedSize()
                         .buttonStyle(.bordered)
-                        .tint(themeManager.currentColor.color)
-                    
+
                     Toggle(isOn: .constant(true)) {
                         EmptyView()
                     }
-                    .tint(themeManager.currentColor.color)
                     .labelsHidden()
-                    
+
                     if themeManager.currentColor == .custom, let hex = themeManager.customColor.toHex() {
                         Spacer()
-                        Text(hex)
+                        Text(verbatim: hex)
                             .font(.caption.monospaced().weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(Color(uiColor: .tertiarySystemFill))
-                            .clipShape(Capsule())
+                            .capsuleBadge(.neutral)
                     }
                 }
                 .padding(.vertical, 4)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+
+                HStack(spacing: 8) {
+                    Text("Accent text")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.tint)
+                    Text("Badge")
+                        .capsuleBadge(.accent)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            } header: {
+                Text("Preview")
+            } footer: {
+                if themeManager.currentColor == .custom, themeManager.customColorWasAdjusted {
+                    let (lightHex, darkHex) = themeManager.customPaletteHex
+                    Label {
+                        Text("Adjusted for readability. Light mode uses \(lightHex), dark mode uses \(darkHex), so text in this color stays at 4.5:1 or more.")
+                    } icon: {
+                        Image(systemName: AppSymbol.reveal)
+                    }
+                } else {
+                    SectionFootnote(text: themeContrastNote)
+                }
             }
         }
+        .listStyle(.insetGrouped)
         .navigationTitle("Theme Color")
         .navigationBarTitleDisplayMode(.inline)
-        .onAppear {
-            customColor = themeManager.customColor
-        }
         .onChange(of: customColor) { newColor in
-            HapticManager.impact(.light)
+            // No haptic here: the colour wheel fires this continuously while dragging.
             withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                 themeManager.setCustomColor(newColor)
             }
         }
     }
-    
+
     // MARK: - Custom Color Wheel Disc
+
     private var customColorWheelItem: some View {
         VStack(spacing: 8) {
             ZStack {
                 if themeManager.currentColor == .custom {
                     Circle()
-                        .fill(themeManager.customColor)
+                        .fill(AppThemeColor.custom.color)
                         .frame(width: 48, height: 48)
                         .overlay(
                             Circle()
@@ -129,11 +171,10 @@ struct ThemeColorPickerView: View {
                                 )
                         )
                         .shadow(color: themeManager.customColor.opacity(0.35), radius: 4, x: 0, y: 2)
-                    
-                    Image(systemName: "checkmark")
+
+                    Image(systemName: AppSymbol.select)
                         .font(.headline.weight(.bold))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.35), radius: 2)
+                        .foregroundStyle(AppThemeColor.custom.onAccentColor)
                         .transition(.scale.combined(with: .opacity))
                 } else {
                     Circle()
@@ -149,23 +190,23 @@ struct ThemeColorPickerView: View {
                                 .strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5)
                         )
                         .overlay(
-                            Image(systemName: "paintpalette.fill")
+                            Image(systemName: AppSymbol.theme)
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.4), radius: 2)
                         )
                         .shadow(color: .black.opacity(0.12), radius: 4, x: 0, y: 2)
                 }
-                
+
                 // Native ColorPicker overlay covering the entire touch area
                 ColorPicker("Custom Color", selection: $customColor, supportsOpacity: false)
                     .labelsHidden()
                     .opacity(0.015)
             }
             .frame(width: 48, height: 48)
-            
+
             Text("Custom")
-                .font(.caption2.weight(themeManager.currentColor == .custom ? .bold : .medium))
+                .font(.caption.weight(themeManager.currentColor == .custom ? .bold : .medium))
                 .foregroundStyle(themeManager.currentColor == .custom ? .primary : .secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
@@ -173,6 +214,7 @@ struct ThemeColorPickerView: View {
         .padding(.vertical, 4)
         .frame(minWidth: 44, minHeight: 44)
         .accessibilityLabel("Custom Color")
+        .accessibilityAddTraits(themeManager.currentColor == .custom ? [.isSelected] : [])
         .accessibilityHint("Double tap to open color wheel picker")
     }
 }

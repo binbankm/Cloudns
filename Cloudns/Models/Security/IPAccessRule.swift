@@ -7,7 +7,7 @@ struct IPAccessRule: Codable, Identifiable, Equatable, Sendable {
     let configuration: IPAccessRuleConfiguration
     let created_on: String?
     let modified_on: String?
-    
+
     init(id: String, mode: String = "block", configuration: IPAccessRuleConfiguration, notes: String? = "Block known scrapers") {
         self.id = id
         self.mode = mode
@@ -16,7 +16,6 @@ struct IPAccessRule: Codable, Identifiable, Equatable, Sendable {
         self.created_on = "2024-01-01T00:00:00Z"
         self.modified_on = "2024-01-01T00:00:00Z"
     }
-    
 }
 
 struct IPAccessRuleConfiguration: Codable, Equatable, Sendable {
@@ -24,21 +23,16 @@ struct IPAccessRuleConfiguration: Codable, Equatable, Sendable {
     let value: String // The actual IP, CIDR, AS number, or 2-letter country code
 }
 
-struct IPAccessRulesResponse: Codable, Sendable {
-    let success: Bool
-    let errors: [CFAPIError]?
-    let messages: [String]?
-    let result: [IPAccessRule]?
-}
+// MARK: - IPAccessRuleEdit
 
-struct IPAccessRuleCreateRequest: Codable, Sendable {
-    let mode: String
-    let configuration: IPAccessRuleConfiguration
-    let notes: String
-}
-
-struct IPAccessRuleCreateResponse: Codable, Sendable {
-    let success: Bool
-    let errors: [CFAPIError]?
-    let result: IPAccessRule?
+enum IPAccessRuleEdit {
+    /// Body for "Update an IP Access rule": `configuration` (unchanged), `mode` and `notes`.
+    /// An empty `notes` string clears the notes.
+    static func payload(rule: IPAccessRule, mode: String, notes: String) -> [String: Any] {
+        [
+            "mode": mode,
+            "configuration": ["target": rule.configuration.target, "value": rule.configuration.value],
+            "notes": notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        ]
+    }
 }

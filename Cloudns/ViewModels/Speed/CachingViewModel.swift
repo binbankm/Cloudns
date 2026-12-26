@@ -1,26 +1,42 @@
+import Combine
 import Foundation
 import SwiftUI
-import Combine
 
+/// What a custom cache purge matches.
+enum CachePurgeTarget: String, CaseIterable, Identifiable {
+    case url
+    case host
+    case prefix
+    case tag
+
+    var id: String { rawValue }
+
+    /// Splits the user's input into purge values. URLs accept several values separated by
+    /// commas, spaces or new lines; the other targets take the whole input as one value.
+    func values(from input: String) -> [String] {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return [] }
+        guard self == .url else { return [text] }
+        return text.components(separatedBy: CharacterSet(charactersIn: ",\n ")).filter { !$0.isEmpty }
+    }
+}
+
+/// Caching feature page: cache level, browser TTL, Always Online, Development Mode and purge.
 @MainActor
 final class CachingViewModel: BaseLoadableViewModel {
     @Published var cacheLevel: String = "basic"
     @Published var browserCacheTTL: Int = 14400
     @Published var alwaysOnline: Bool = false
     @Published var developmentMode: Bool = false
-    
-    // For Purge Cache UI
-    @Published var isPurging: Bool = false
-    @Published var purgeSuccessMessage: String?
-    @Published var purgeErrorMessage: String?
-    
+    @Published private(set) var isPurging: Bool = false
+
     private let cachingService: CachingServiceProtocol
-    
+
     init(cachingService: CachingServiceProtocol = CachingService.shared) {
         self.cachingService = cachingService
         super.init()
     }
-    
+
     func fetchSettings(zoneId: String) async {
         await executeLoadingTask {
             let res = try await self.cachingService.getCachingSettings(zoneId: zoneId)
@@ -31,135 +47,98 @@ final class CachingViewModel: BaseLoadableViewModel {
             self.hasFetchedData = true
         }
     }
-    
+
     func purgeCacheEverything(zoneId: String) async {
-        isPurging = true
-        purgeSuccessMessage = nil
-        purgeErrorMessage = nil
-        
-        do {
-            try await cachingService.purgeEverything(zoneId: zoneId)
-            purgeSuccessMessage = String(localized: "All cache successfully purged.")
-            ToastManager.shared.showSuccess("Entire Cache Purged", icon: "trash.circle.fill")
-        } catch {
-            purgeErrorMessage = "Failed to purge cache: \(error.localizedDescription)"
-            ToastManager.shared.showError("Failed to Purge Cache")
+        await runPurge(success: "Entire Cache Purged", failure: "Failed to Purge Cache") {
+            try await self.cachingService.purgeEverything(zoneId: zoneId)
         }
-        
-        isPurging = false
-    }
-    
-    func purgeCacheByURLs(zoneId: String, urls: [String]) async {
-        isPurging = true
-        purgeSuccessMessage = nil
-        purgeErrorMessage = nil
-        
-        do {
-            try await cachingService.purgeCacheByURLs(zoneId: zoneId, urls: urls)
-            purgeSuccessMessage = String(localized: "Requested URLs successfully purged.")
-            ToastManager.shared.showSuccess("Custom Cache Purged", icon: "checkmark.circle.fill")
-        } catch {
-            purgeErrorMessage = "Failed to purge URLs: \(error.localizedDescription)"
-            ToastManager.shared.showError("Failed to Purge URLs")
-        }
-        
-        isPurging = false
     }
 
-    func purgeCacheByHosts(zoneId: String, hosts: [String]) async {
-        isPurging = true
-        purgeSuccessMessage = nil
-        purgeErrorMessage = nil
-        
-        do {
-            try await cachingService.purgeCacheByHosts(zoneId: zoneId, hosts: hosts)
-            purgeSuccessMessage = String(localized: "Requested hosts successfully purged.")
-            ToastManager.shared.showSuccess("Hosts Cache Purged", icon: "trash.circle.fill")
-        } catch {
-            purgeErrorMessage = "Failed to purge hosts: \(error.localizedDescription)"
-            ToastManager.shared.showError("Failed to Purge Hosts")
+    /// Purges the values typed for `target`; returns `true` when Cloudflare accepted the request,
+    /// so the page clears the input only then.
+    @discardableResult
+    func purge(_ target: CachePurgeTarget, input: String, zoneId: String) async -> Bool {
+        let values = target.values(from: input)
+        guard !values.isEmpty else { return false }
+        switch target {
+        case .url:
+            return await runPurge(success: "Custom Cache Purged", failure: "Failed to Purge URLs") {
+                try await self.cachingService.purgeCacheByURLs(zoneId: zoneId, urls: values)
+            }
+        case .host:
+            return await runPurge(success: "Hosts Cache Purged", failure: "Failed to Purge Hosts") {
+                try await self.cachingService.purgeCacheByHosts(zoneId: zoneId, hosts: values)
+            }
+        case .prefix:
+            return await runPurge(success: "Prefixes Cache Purged", failure: "Failed to Purge Prefixes") {
+                try await self.cachingService.purgeCacheByPrefixes(zoneId: zoneId, prefixes: values)
+            }
+        case .tag:
+            return await runPurge(success: "Tags Cache Purged", failure: "Failed to Purge Tags") {
+                try await self.cachingService.purgeCacheByTags(zoneId: zoneId, tags: values)
+            }
         }
-        
-        isPurging = false
     }
 
-    func purgeCacheByPrefixes(zoneId: String, prefixes: [String]) async {
+    @discardableResult
+    private func runPurge(
+        success: LocalizedStringKey,
+        failure: LocalizedStringKey,
+        _ request: () async throws -> Void
+    ) async -> Bool {
         isPurging = true
-        purgeSuccessMessage = nil
-        purgeErrorMessage = nil
-        
+        defer { isPurging = false }
         do {
-            try await cachingService.purgeCacheByPrefixes(zoneId: zoneId, prefixes: prefixes)
-            purgeSuccessMessage = String(localized: "Requested URL prefixes successfully purged.")
-            ToastManager.shared.showSuccess("Prefixes Cache Purged", icon: "trash.circle.fill")
+            try await request()
+            ToastManager.shared.showSuccess(success)
+            return true
         } catch {
-            purgeErrorMessage = "Failed to purge prefixes: \(error.localizedDescription)"
-            ToastManager.shared.showError("Failed to Purge Prefixes")
+            ToastManager.shared.showError(failure)
+            return false
         }
-        
-        isPurging = false
     }
 
-    func purgeCacheByTags(zoneId: String, tags: [String]) async {
-        isPurging = true
-        purgeSuccessMessage = nil
-        purgeErrorMessage = nil
-        
-        do {
-            try await cachingService.purgeCacheByTags(zoneId: zoneId, tags: tags)
-            purgeSuccessMessage = String(localized: "Requested Cache-Tags successfully purged.")
-            ToastManager.shared.showSuccess("Tags Cache Purged", icon: "trash.circle.fill")
-        } catch {
-            purgeErrorMessage = "Failed to purge tags: \(error.localizedDescription)"
-            ToastManager.shared.showError("Failed to Purge Tags")
-        }
-        
-        isPurging = false
-    }
-    
     func updateCacheLevel(zoneId: String, level: String) async {
         let prev = self.cacheLevel
         self.cacheLevel = level
         do {
-            try await cachingService.updateCacheLevel(zoneId: zoneId, level: level)
+            self.cacheLevel = try await cachingService.updateCacheLevel(zoneId: zoneId, level: level)
         } catch {
             self.cacheLevel = prev
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateBrowserCacheTTL(zoneId: String, ttl: Int) async {
         let prev = self.browserCacheTTL
         self.browserCacheTTL = ttl
         do {
-            try await cachingService.updateBrowserCacheTTL(zoneId: zoneId, ttl: ttl)
+            self.browserCacheTTL = try await cachingService.updateBrowserCacheTTL(zoneId: zoneId, ttl: ttl)
         } catch {
             self.browserCacheTTL = prev
             self.errorMessage = error.localizedDescription
         }
     }
-    
+
     func updateAlwaysOnline(zoneId: String, isOn: Bool) async {
         let prev = self.alwaysOnline
         self.alwaysOnline = isOn
         do {
-            try await cachingService.updateAlwaysOnline(zoneId: zoneId, isOn: isOn)
-            ToastManager.shared.showSuccess(isOn ? LocalizedStringKey("Always Online Enabled") : LocalizedStringKey("Always Online Disabled"), icon: "bolt.horizontal.fill")
+            self.alwaysOnline = try await cachingService.updateAlwaysOnline(zoneId: zoneId, isOn: isOn)
         } catch {
             self.alwaysOnline = prev
             self.errorMessage = error.localizedDescription
             ToastManager.shared.showError("Failed to Update Always Online")
         }
     }
-    
+
     func updateDevelopmentMode(zoneId: String, isOn: Bool) async {
         let prev = self.developmentMode
         self.developmentMode = isOn
         do {
-            try await cachingService.updateDevelopmentMode(zoneId: zoneId, isOn: isOn)
+            self.developmentMode = try await cachingService.updateDevelopmentMode(zoneId: zoneId, isOn: isOn)
             await SWRCacheStore.shared.remove(forKey: SWRCacheStore.accountScopedKey("zone_details_\(zoneId)"))
             NotificationCenter.default.post(name: .zoneUpdated, object: nil, userInfo: ["zoneId": zoneId])
-            ToastManager.shared.showSuccess(isOn ? LocalizedStringKey("Development Mode Enabled") : LocalizedStringKey("Development Mode Disabled"), icon: "hammer.fill")
         } catch {
             self.developmentMode = prev
             self.errorMessage = error.localizedDescription

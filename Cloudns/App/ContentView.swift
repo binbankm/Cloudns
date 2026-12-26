@@ -4,12 +4,11 @@ import SwiftUI
 
 struct ContentView: View {
     // MARK: - Properties
-    
+
     @AppStorage(AppStorageKey.isLoggedIn) private var isLoggedIn = false
     @AppStorage(AppStorageKey.hasSeenOnboarding) private var hasSeenOnboarding = false
     @AppStorage(AppStorageKey.isAppLockEnabled) private var isAppLockEnabled = false
     @AppStorage(AppStorageKey.themePreference) private var themePreference = "system"
-    @AppStorage(AppStorageKey.appLanguage) private var appLanguage = "system"
     @State private var selectedTab: AppTab = .dashboard
     @State private var tabViewResetId = UUID()
     @ObservedObject private var authManager = AppAuthManager.shared
@@ -17,22 +16,26 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    
+
     @ObservedObject private var router = DeepLinkRouter.shared
     @ObservedObject private var themeManager = ThemeManager.shared
-    
-    var currentLocale: Locale {
-        if appLanguage == "system" {
-            return Locale.autoupdatingCurrent
-        }
-        return Locale(identifier: appLanguage)
+
+    /// Deep link received while the app was locked; opened only after a successful unlock.
+    @State private var pendingDeepLink: URL?
+
+    /// Whether the App Lock shield window must cover every window (including sheets).
+    private var shouldShowLockShield: Bool {
+        hasSeenOnboarding && isLoggedIn && isAppLockEnabled && (!authManager.isUnlocked || scenePhase != .active)
     }
-    
+
     // MARK: - Body
-    
+
     var body: some View {
         Group {
-            if !hasSeenOnboarding {
+            if DemoGallery.isActive {
+                // Debug-only screenshot harness; always false in Release builds.
+                DemoGallery.root()
+            } else if !hasSeenOnboarding {
                 OnboardingView()
             } else if isLoggedIn {
                 mainRootLayout
@@ -47,17 +50,11 @@ struct ContentView: View {
                     .onChange(of: selectedTab) { _ in HapticManager.selection() }
                     .overlay(alignment: .top) {
                         if !networkMonitor.isConnected {
-                            HStack(spacing: 6) {
-                                Image(systemName: "wifi.slash")
-                                    .font(.caption.weight(.bold))
-                                Text("Offline Mode · Showing Cached Data")
-                                    .font(.caption.weight(.medium))
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(Capsule().fill(Color.orange.opacity(0.92)))
-                            .shadow(color: Color.black.opacity(0.15), radius: 8, x: 0, y: 3)
+                            SolidStatusCapsule(
+                                title: "Offline Mode · Showing Cached Data",
+                                tone: .warning,
+                                systemImage: AppSymbol.offline
+                            )
                             .padding(.top, 4)
                             .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
                         }
@@ -66,15 +63,22 @@ struct ContentView: View {
                     .overlay {
                         if isAppLockEnabled {
                             let shouldMask = !authManager.isUnlocked || scenePhase != .active
-                            
+
                             ZStack {
                                 Rectangle()
                                     .fill(.regularMaterial)
                                     .ignoresSafeArea()
-                                
-                                Image(systemName: "lock.shield.fill")
-                                    .font(.largeTitle)
-                                    .foregroundStyle(.secondary.opacity(0.6))
+
+                                VStack(spacing: 8) {
+                                    Image(systemName: AppSymbol.appLock)
+                                        .font(.title2)
+                                        .dimmedSecondaryForeground(0.6)
+                                        .accessibilityHidden(true)
+                                    Text("App Lock")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .accessibilityElement(children: .combine)
                             }
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -97,28 +101,44 @@ struct ContentView: View {
         .overlay(alignment: .top) {
             ToastOverlay()
         }
-        .environment(\.locale, currentLocale)
         .preferredColorScheme(themePreference == "light" ? ColorScheme.light : (themePreference == "dark" ? ColorScheme.dark : nil))
-        .tint(themeManager.currentColor.color)
+        .themeAccent(themeManager.currentColor)
         .monospacedDigit()
-        .id(appLanguage)
         .onAppear {
             _ = AccountManager.shared
             WidgetDataStore.shared.notifyWidgetsToReload()
+            AppLockShieldController.shared.setVisible(shouldShowLockShield)
             if isAppLockEnabled && !authManager.isUnlocked {
                 authManager.authenticate()
             }
+        }
+        .onChange(of: shouldShowLockShield) { visible in
+            AppLockShieldController.shared.setVisible(visible)
+        }
+        .onChange(of: authManager.isUnlocked) { unlocked in
+            guard unlocked, let url = pendingDeepLink else { return }
+            pendingDeepLink = nil
+            DeepLinkRouter.shared.handle(url: url, currentTab: $selectedTab)
         }
         .onChange(of: scenePhase) { newPhase in
             if newPhase == .active {
                 NotificationCenter.default.post(name: .appWillEnterForeground, object: nil)
                 authManager.handleAppWillEnterForeground()
+                Task { await WidgetSnapshotRefresher.refresh(force: false) }
             } else if newPhase == .background {
                 authManager.handleAppDidEnterBackground()
+                WidgetBackgroundRefresh.schedule()
             }
         }
         .onOpenURL { url in
-            DeepLinkRouter.shared.handle(url: url, currentTab: $selectedTab)
+            // Never open a deep link (e.g. from a widget) while the app is locked:
+            // queue it and open it after Face ID / passcode succeeds.
+            if isAppLockEnabled && !authManager.isUnlocked {
+                pendingDeepLink = url
+                authManager.authenticate()
+            } else {
+                DeepLinkRouter.shared.handle(url: url, currentTab: $selectedTab)
+            }
         }
         .sheet(item: $router.activeDestination) { dest in
             NavigationStack {
@@ -165,15 +185,14 @@ struct ContentView: View {
                     }
                 }
             }
-            .environment(\.locale, currentLocale)
             .preferredColorScheme(themePreference == "light" ? ColorScheme.light : (themePreference == "dark" ? ColorScheme.dark : nil))
-            .tint(themeManager.currentColor.color)
+            .themeAccent(themeManager.currentColor)
             .monospacedDigit()
         }
     }
-    
+
     // MARK: - Adaptive Layout (Compact TabView vs Regular NavigationSplitView)
-    
+
     @ViewBuilder
     private var mainRootLayout: some View {
         if horizontalSizeClass == .regular {
@@ -189,25 +208,25 @@ struct ContentView: View {
                 )) {
                     Section {
                         NavigationLink(value: AppTab.dashboard) {
-                            Label("Dashboard", systemImage: "square.grid.2x2")
+                            Label("Dashboard", systemImage: AppSymbol.tabDashboard)
                         }
+                        .accessibilityIdentifier("sidebar.dashboard")
                         NavigationLink(value: AppTab.domains) {
-                            Label("Domains", systemImage: "globe.asia.australia")
+                            Label("Domains", systemImage: AppSymbol.tabDomains)
                         }
+                        .accessibilityIdentifier("sidebar.domains")
                         NavigationLink(value: AppTab.developer) {
-                            Label("Developer", systemImage: "cpu")
+                            Label("Platform", systemImage: AppSymbol.tabPlatform)
                         }
+                        .accessibilityIdentifier("sidebar.developer")
                         NavigationLink(value: AppTab.tools) {
-                            Label("Tools", systemImage: "terminal")
+                            Label("Tools", systemImage: AppSymbol.tabTools)
                         }
+                        .accessibilityIdentifier("sidebar.tools")
                         NavigationLink(value: AppTab.settings) {
-                            Label("Settings", systemImage: "gearshape")
+                            Label("Settings", systemImage: AppSymbol.settings)
                         }
-                    } header: {
-                        Text("Cloudns")
-                            .font(.headline)
-                            .foregroundStyle(.primary)
-                            .textCase(nil)
+                        .accessibilityIdentifier("sidebar.settings")
                     }
                 }
                 .listStyle(.sidebar)
@@ -219,37 +238,37 @@ struct ContentView: View {
             TabView(selection: $selectedTab) {
                 DashboardView()
                     .tabItem {
-                        Label("Dashboard", systemImage: "square.grid.2x2")
+                        Label("Dashboard", systemImage: AppSymbol.tabDashboard)
                     }
                     .tag(AppTab.dashboard)
-                
+
                 ZonesListView()
                     .tabItem {
-                        Label("Domains", systemImage: "globe.asia.australia")
+                        Label("Domains", systemImage: AppSymbol.tabDomains)
                     }
                     .tag(AppTab.domains)
-                
+
                 DeveloperHubView()
                     .tabItem {
-                        Label("Developer", systemImage: "cpu")
+                        Label("Platform", systemImage: AppSymbol.tabPlatform)
                     }
                     .tag(AppTab.developer)
-                
+
                 NetworkToolsView()
                     .tabItem {
-                        Label("Tools", systemImage: "terminal")
+                        Label("Tools", systemImage: AppSymbol.tabTools)
                     }
                     .tag(AppTab.tools)
-                
+
                 SettingsView()
                     .tabItem {
-                        Label("Settings", systemImage: "gearshape")
+                        Label("Settings", systemImage: AppSymbol.settings)
                     }
                     .tag(AppTab.settings)
             }
         }
     }
-    
+
     @ViewBuilder
     private func detailViewForTab(_ tab: AppTab) -> some View {
         switch tab {

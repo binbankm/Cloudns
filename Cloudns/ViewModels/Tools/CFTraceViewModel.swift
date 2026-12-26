@@ -1,38 +1,35 @@
-import Foundation
-import SwiftUI
 import Combine
+import Foundation
 
 @MainActor
 final class CFTraceViewModel: BaseLoadableViewModel {
-    private let devToolsService: DevToolsServiceProtocol
-    
-    @Published var host: String = "www.cloudflare.com"
+    private let service: CFTraceServiceProtocol
+
+    @Published var host = "www.cloudflare.com"
     @Published var traceFields: [HTTPHeaderItem] = []
-    
-    init(devToolsService: DevToolsServiceProtocol = DevToolsService.shared) {
-        self.devToolsService = devToolsService
+
+    init(service: CFTraceServiceProtocol = CFTraceService.shared) {
+        self.service = service
         super.init()
     }
-    
-    var coloCode: String? {
-        traceFields.first(where: { $0.key == "colo" })?.value
+
+    /// The host as probed (scheme/path stripped), for display and the copied cURL command.
+    var normalizedHost: String {
+        DiagnosticInput.host(from: host)
     }
-    
-    var clientIp: String? {
-        traceFields.first(where: { $0.key == "ip" })?.value
+
+    var coloCode: String? { value(for: "colo") }
+    var clientIp: String? { value(for: "ip") }
+    var locCountry: String? { value(for: "loc") }
+    var warpStatus: String? { value(for: "warp") }
+
+    private func value(for key: String) -> String? {
+        traceFields.first { $0.key == key }?.value
     }
-    
-    var locCountry: String? {
-        traceFields.first(where: { $0.key == "loc" })?.value
-    }
-    
-    var warpStatus: String? {
-        traceFields.first(where: { $0.key == "warp" })?.value
-    }
-    
+
     func queryTrace() async {
         await executeLoadingTask {
-            self.traceFields = try await self.devToolsService.getCFTrace(host: self.host)
+            self.traceFields = try await self.service.getCFTrace(host: self.host)
         }
     }
 }

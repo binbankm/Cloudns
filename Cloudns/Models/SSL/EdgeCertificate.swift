@@ -19,18 +19,6 @@ struct PackCertificate: Codable, Identifiable, Equatable, Sendable {
     let expires_on: String
 }
 
-struct CFAPIError: Codable, Equatable, Sendable {
-    let code: Int?
-    let message: String?
-}
-
-struct CertificatePacksResponse: Codable, Sendable {
-    let success: Bool
-    let errors: [CFAPIError]?
-    let messages: [String]?
-    let result: [CertificatePack]?
-}
-
 // Unified model for display
 struct EdgeCertificateModel: Identifiable, Equatable, Sendable {
     let id: String

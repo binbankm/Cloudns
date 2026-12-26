@@ -1,12 +1,12 @@
-import SwiftUI
 import LocalAuthentication
+import SwiftUI
 
 struct AppLockSettingsView: View {
     @AppStorage(AppStorageKey.isAppLockEnabled) private var isAppLockEnabled = false
     @AppStorage(AppStorageKey.autoLockTimeout) private var autoLockTimeout = 0
     @ObservedObject private var authManager = AppAuthManager.shared
-    @AppStorage(AppStorageKey.appLanguage) private var appLanguage = "system"
-    
+    @State private var isVerifying = false
+
     private let timeoutOptions: [(title: LocalizedStringKey, seconds: Int)] = [
         ("Immediately", 0),
         ("After 1 minute", 60),
@@ -14,59 +14,52 @@ struct AppLockSettingsView: View {
         ("After 5 minutes", 300),
         ("After 30 minutes", 1800)
     ]
-    
+
     var body: some View {
         List {
             // MARK: - Biometric Requirement Toggle
+
             Section {
-                Toggle(isOn: Binding(
-                    get: { isAppLockEnabled },
-                    set: { newValue in
-                        Task { @MainActor in
-                            let reason = newValue
-                                ? String(localized: "Verify your identity to enable App Lock.")
-                                : String(localized: "Verify your identity to disable App Lock.")
-                            let success = await authManager.verifyBiometrics(reason: reason)
-                            if success {
-                                isAppLockEnabled = newValue
-                                if newValue {
-                                    authManager.isUnlocked = true
-                                }
+                // The switch flips only after biometric verification succeeds; until then the
+                // row keeps showing the current state.
+                FeatureToggleRow(
+                    title: toggleTitleKey,
+                    icon: toggleSymbol,
+                    settingId: nil,
+                    isOn: isAppLockEnabled,
+                    // Disabled while a prompt is up, so rapid taps cannot stack prompts.
+                    isReady: !isVerifying
+                ) { newValue in
+                    Task { @MainActor in
+                        isVerifying = true
+                        defer { isVerifying = false }
+                        let reason = newValue
+                            ? String(localized: "Verify your identity to enable App Lock.")
+                            : String(localized: "Verify your identity to disable App Lock.")
+                        let success = await authManager.verifyBiometrics(reason: reason)
+                        if success {
+                            isAppLockEnabled = newValue
+                            if newValue {
+                                authManager.isUnlocked = true
                             }
                         }
                     }
-                )) {
-                    toggleLabel
-                        .font(.body)
                 }
             } footer: {
-                footerLabel
+                FeatureFooter(text: footerText)
             }
-            
+
             // MARK: - Auto-Lock Options (Only shown when Enabled)
+
             if isAppLockEnabled {
                 Section {
                     ForEach(timeoutOptions, id: \.seconds) { option in
-                        Button {
-                            HapticManager.selection()
+                        SelectionOptionRow(
+                            title: Text(option.title),
+                            isSelected: autoLockTimeout == option.seconds
+                        ) {
                             autoLockTimeout = option.seconds
-                        } label: {
-                            HStack {
-                                Text(option.title)
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
-                                
-                                Spacer()
-                                
-                                if autoLockTimeout == option.seconds {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .font(.title3)
-                                        .foregroundStyle(Color.accentColor)
-                                }
-                            }
-                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
                     }
                 } header: {
                     Text("Auto-Lock")
@@ -76,30 +69,38 @@ struct AppLockSettingsView: View {
         .listStyle(.insetGrouped)
         .navigationTitle("App Lock")
         .navigationBarTitleDisplayMode(.inline)
-        .id(appLanguage)
     }
-    
-    @ViewBuilder
-    private var toggleLabel: some View {
+
+    private var toggleTitleKey: LocalizedStringKey {
         switch authManager.biometryType {
         case .faceID:
-            Text("Require Face ID")
+            return "Require Face ID"
         case .touchID:
-            Text("Require Touch ID")
+            return "Require Touch ID"
         default:
-            Text("Require Passcode")
+            return "Require Passcode"
         }
     }
-    
-    @ViewBuilder
-    private var footerLabel: some View {
+
+    private var toggleSymbol: String {
         switch authManager.biometryType {
         case .faceID:
-            Text("Unlock the app using Face ID.")
+            return AppSymbol.faceID
         case .touchID:
-            Text("Unlock the app using Touch ID.")
+            return AppSymbol.touchID
         default:
-            Text("Unlock the app using Passcode.")
+            return AppSymbol.lockShield
+        }
+    }
+
+    private var footerText: LocalizedStringKey {
+        switch authManager.biometryType {
+        case .faceID:
+            return "Unlock the app using Face ID."
+        case .touchID:
+            return "Unlock the app using Touch ID."
+        default:
+            return "Unlock the app using Passcode."
         }
     }
 }

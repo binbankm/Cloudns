@@ -1,26 +1,26 @@
 import SwiftUI
 
 // MARK: - ZonesListView
+
 // Apple HIG Compliant Domain Management View (iOS 16.0+)
 
 struct ZonesListView: View {
     @StateObject private var viewModel = ZonesViewModel()
-    @AppStorage(AppStorageKey.isLoggedIn) private var isLoggedIn = true
     @State private var searchText = ""
     @State private var zoneToDelete: Zone?
     @State private var showingDeleteAlert = false
     @State private var showAddZoneSheet = false
-    
+
     private var displayedZones: [Zone] {
         viewModel.filteredZones(query: searchText)
     }
-    
+
     let embeddedInNavigation: Bool
-    
+
     init(embeddedInNavigation: Bool = false) {
         self.embeddedInNavigation = embeddedInNavigation
     }
-    
+
     var body: some View {
         if embeddedInNavigation {
             contentView
@@ -32,7 +32,7 @@ struct ZonesListView: View {
             }
         }
     }
-    
+
     private var contentView: some View {
         List {
             if !displayedZones.isEmpty {
@@ -56,7 +56,7 @@ struct ZonesListView: View {
                     viewModel.addZoneError = nil
                     showAddZoneSheet = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
                 .accessibilityLabel("Add Domain")
                 .keyboardShortcut("n", modifiers: .command)
@@ -74,7 +74,7 @@ struct ZonesListView: View {
             isEmpty: viewModel.hasFetchedData && viewModel.zones.isEmpty,
             empty: .init(
                 title: "No Domains Found",
-                systemImage: "globe",
+                systemImage: AppSymbol.domain,
                 description: "Add your first domain to start managing DNS records and Cloudflare edge services.",
                 actionTitle: "Add Domain",
                 action: { showAddZoneSheet = true }
@@ -86,6 +86,9 @@ struct ZonesListView: View {
             Task { await viewModel.fetchZones(isRefresh: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .zoneUpdated)) { _ in
+            Task { await viewModel.fetchZones(isRefresh: true) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .cloudflareAccountChanged)) { _ in
             Task { await viewModel.fetchZones(isRefresh: true) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .accountSwitched)) { _ in
@@ -128,9 +131,9 @@ struct ZonesListView: View {
             Text("Are you sure you want to delete \(zone.name) from your Cloudflare account? This action cannot be undone.")
         }
     }
-    
+
     // MARK: - Subviews
-    
+
     private var zonesSection: some View {
         Section {
             ForEach(displayedZones) { zone in
@@ -143,25 +146,23 @@ struct ZonesListView: View {
                     Button {
                         copyToClipboard(zone.name, toast: "Domain Copied")
                     } label: {
-                        Label("Copy Domain", systemImage: "doc.on.doc")
+                        Label("Copy Domain", systemImage: AppSymbol.copy)
                     }
-                    
+
                     Divider()
-                    
+
                     Button(role: .destructive) {
                         zoneToDelete = zone
                         showingDeleteAlert = true
                     } label: {
-                        Label("Delete Domain", systemImage: "trash")
+                        Label("Delete Domain", systemImage: AppSymbol.delete)
                     }
                 }
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                    Button(role: .destructive) {
+                    ConfirmDeleteSwipeButton {
                         HapticManager.destructive()
                         zoneToDelete = zone
                         showingDeleteAlert = true
-                    } label: {
-                        Label("Delete", systemImage: "trash")
                     }
                 }
             }
@@ -187,66 +188,25 @@ struct ZonesListView: View {
 struct ZoneRowView: View {
     let zone: Zone
     let sparkline: ZoneSparklineCache?
-    
+
     init(zone: Zone, sparkline: ZoneSparklineCache? = nil) {
         self.zone = zone
         self.sparkline = sparkline
     }
-    
-    private var initialChar: String {
-        guard let first = zone.name.first else { return "D" }
-        return String(first).uppercased()
-    }
-    
-    private var avatarColor: Color {
-        AccountAvatarView.color(for: zone.name)
-    }
-    
+
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            ZStack {
-                Circle()
-                    .fill(avatarColor.opacity(0.14))
-                    .frame(width: 36, height: 36)
-                Text(initialChar)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(avatarColor)
-            }
-            .accessibilityHidden(true)
-            
-            VStack(alignment: .leading, spacing: 3) {
-                Text(verbatim: zone.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                
-                if zone.paused || (zone.developmentMode ?? 0) > 0 {
-                    HStack(spacing: 5) {
-                        if zone.paused {
-                            Text("Paused")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Color.red.opacity(0.15))
-                                .foregroundStyle(.red)
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        }
-                        
-                        if (zone.developmentMode ?? 0) > 0 {
-                            Text("Dev Mode")
-                                .font(.caption2.weight(.medium))
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.15))
-                                .foregroundStyle(.orange)
-                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                        }
-                    }
+        HStack(alignment: .center, spacing: 8) {
+            IconListRow(title: Text(verbatim: zone.name), systemImage: AppSymbol.domain) {
+                if zone.paused {
+                    Text("Paused")
+                        .capsuleBadge(.status(.inactive))
+                }
+                if (zone.developmentMode ?? 0) > 0 {
+                    Text("Dev Mode")
+                        .capsuleBadge(.warning)
                 }
             }
-            
-            Spacer(minLength: 8)
-            
+
             ZoneRowSparklineView(zoneId: zone.id, cached: sparkline)
         }
         .padding(.vertical, 2)
@@ -257,13 +217,13 @@ struct ZoneRowView: View {
 
 public struct ZoneTrafficSparklineView: View {
     let data: [Double]
-    let lineColor: Color
+    let lineColor: Color?
     let lineWidth: CGFloat
     let showGradientFill: Bool
-    
+
     public init(
         data: [Double],
-        lineColor: Color = .blue,
+        lineColor: Color? = nil,
         lineWidth: CGFloat = 1.8,
         showGradientFill: Bool = true
     ) {
@@ -272,14 +232,17 @@ public struct ZoneTrafficSparklineView: View {
         self.lineWidth = lineWidth
         self.showGradientFill = showGradientFill
     }
-    
+
+    @Environment(\.themeAccent) private var themeAccent
+
     public var body: some View {
+        let lineColor = lineColor ?? themeAccent
         GeometryReader { proxy in
             let width = max(1, proxy.size.width)
             let height = max(1, proxy.size.height)
             let validValues = data.map { max(0, $0) }
             let points = normalizedPoints(for: validValues, in: CGSize(width: width, height: height))
-            
+
             ZStack {
                 if showGradientFill && points.count > 1 {
                     path(for: points, closedToBottom: true, height: height, width: width)
@@ -291,7 +254,7 @@ public struct ZoneTrafficSparklineView: View {
                             )
                         )
                 }
-                
+
                 if points.count > 1 {
                     path(for: points, closedToBottom: false, height: height, width: width)
                         .stroke(
@@ -303,40 +266,35 @@ public struct ZoneTrafficSparklineView: View {
                             style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
                         )
                         .shadow(color: lineColor.opacity(0.35), radius: 2.5, x: 0, y: 1)
-                    
+
                     if let last = points.last {
                         Circle()
-                            .fill(Color.white)
+                            .fill(Color(uiColor: .systemBackground))
                             .frame(width: 3.5, height: 3.5)
                             .shadow(color: lineColor, radius: 2)
                             .position(last)
                     }
-                } else {
-                    Path { p in
-                        p.move(to: CGPoint(x: 2, y: height * 0.75))
-                        p.addLine(to: CGPoint(x: width - 2, y: height * 0.75))
-                    }
-                    .stroke(lineColor.opacity(0.22), style: StrokeStyle(lineWidth: 1.2, dash: [3, 3]))
                 }
+                // No data: draw nothing rather than a placeholder line that looks like a flat trend.
             }
             .clipped()
         }
     }
-    
+
     private func normalizedPoints(for values: [Double], in size: CGSize) -> [CGPoint] {
         guard values.count > 1 else { return [] }
-        
+
         let maxVal = values.max() ?? 1.0
         let minVal = values.min() ?? 0.0
         let range = max(maxVal - minVal, 1.0)
-        
+
         let horizontalPadding: CGFloat = 2.0
         let usableWidth = max(1, size.width - horizontalPadding * 2)
         let stepX = usableWidth / CGFloat(values.count - 1)
-        
+
         let usableHeight = size.height * 0.70
         let offsetY = size.height * 0.15
-        
+
         return values.enumerated().map { index, val in
             let normY = (val - minVal) / range
             let y = size.height - (CGFloat(normY) * usableHeight + offsetY)
@@ -344,30 +302,30 @@ public struct ZoneTrafficSparklineView: View {
             return CGPoint(x: x, y: y)
         }
     }
-    
+
     private func path(for points: [CGPoint], closedToBottom: Bool, height: CGFloat, width: CGFloat) -> Path {
         var path = Path()
         guard points.count > 1 else { return path }
-        
+
         path.move(to: points[0])
-        
-        for i in 1..<points.count {
+
+        for i in 1 ..< points.count {
             let p0 = points[i - 1]
             let p1 = points[i]
             let midPoint = CGPoint(x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2)
             let controlPoint1 = CGPoint(x: (midPoint.x + p0.x) / 2, y: p0.y)
             let controlPoint2 = CGPoint(x: (midPoint.x + p1.x) / 2, y: p1.y)
-            
+
             path.addCurve(to: midPoint, control1: controlPoint1, control2: CGPoint(x: midPoint.x, y: p0.y))
             path.addCurve(to: p1, control1: CGPoint(x: midPoint.x, y: p1.y), control2: controlPoint2)
         }
-        
+
         if closedToBottom {
             path.addLine(to: CGPoint(x: points.last?.x ?? width, y: height))
             path.addLine(to: CGPoint(x: points[0].x, y: height))
             path.closeSubpath()
         }
-        
+
         return path
     }
 }
@@ -375,26 +333,28 @@ public struct ZoneTrafficSparklineView: View {
 // MARK: - ZoneRowSparklineView
 
 public struct ZoneRowSparklineView: View {
+    @Environment(\.themeAccent) private var themeAccent
+
     let zoneId: String
     let cached: ZoneSparklineCache?
-    
+
     public init(zoneId: String, cached: ZoneSparklineCache? = nil) {
         self.zoneId = zoneId
         self.cached = cached
     }
-    
+
     public var body: some View {
         let points = cached?.points ?? []
         let total = cached?.totalRequests ?? 0
-        
+
         HStack(spacing: 5) {
             ZoneTrafficSparklineView(
                 data: points,
-                lineColor: sparklineColor(total: total),
+                lineColor: themeAccent,
                 lineWidth: 1.5
             )
             .frame(width: 44, height: 22)
-            
+
             if total > 0 {
                 Text(formatMetric(total))
                     .font(.caption2.weight(.bold))
@@ -406,17 +366,7 @@ public struct ZoneRowSparklineView: View {
         }
         .accessibilityHidden(true)
     }
-    
-    private func sparklineColor(total: Int) -> Color {
-        if total > 10_000 {
-            return .orange
-        } else if total > 100 {
-            return .blue
-        } else {
-            return .teal
-        }
-    }
-    
+
     private func formatMetric(_ value: Int) -> String {
         if value >= 1_000_000 {
             return "\((Double(value) / 1_000_000.0).formatted(.number.precision(.fractionLength(1))))M"
@@ -433,7 +383,7 @@ public struct ZoneRowSparklineView: View {
 public struct ZoneSparklineCache: Codable, Sendable {
     public let points: [Double]
     public let totalRequests: Int
-    
+
     public init(points: [Double], totalRequests: Int) {
         self.points = points
         self.totalRequests = totalRequests

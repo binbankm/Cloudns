@@ -10,7 +10,7 @@ public struct DashboardSnapshot: Codable, Sendable {
     public let kvCount: Int
     public let r2Count: Int
     public let d1Count: Int
-    
+
     public init(
         zones: [Zone],
         workers: [WorkerScript],
@@ -36,22 +36,14 @@ public enum DashboardChartMetric: String, CaseIterable, Identifiable, Sendable {
     case requests = "Requests"
     case bandwidth = "Bandwidth"
     case threats = "Threats"
-    
+
     public var id: String { rawValue }
-    
+
     public var title: String {
         switch self {
         case .requests: return "Requests"
         case .bandwidth: return "Bandwidth"
         case .threats: return "Threats"
-        }
-    }
-    
-    public var icon: String {
-        switch self {
-        case .requests: return "chart.bar.fill"
-        case .bandwidth: return "arrow.up.arrow.down"
-        case .threats: return "shield.lefthalf.filled"
         }
     }
 }
@@ -64,7 +56,7 @@ public struct FleetHourlyMetric: Identifiable, Codable, Equatable, Sendable {
     public let bytes: Double
     public let cachedRequests: Double
     public let threats: Double
-    
+
     public init(
         date: Date,
         timeString: String,

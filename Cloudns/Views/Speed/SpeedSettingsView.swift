@@ -1,280 +1,102 @@
 import SwiftUI
 
 // MARK: - SpeedSettingsView
-// Apple HIG Compliant Cloudflare Speed Optimization, Speed Brain, Brotli & WebP Polish (iOS 16.0+)
 
+/// Speed feature page: Speed Brain, Cloudflare Fonts, Smart Tiered Cache, Early Hints,
+/// Rocket Loader and Polish.
 struct SpeedSettingsView: View {
     let zoneId: String
-    
+
     @StateObject private var viewModel = SpeedSettingsViewModel()
-    
+
+    private var isReady: Bool { viewModel.hasFetchedData && !viewModel.isLoading }
+
+    private let polishOptions: [FeatureOption<String>] = [
+        FeatureOption(value: "off", title: "Off"),
+        FeatureOption(value: "lossless", title: "Lossless"),
+        FeatureOption(value: "lossy", title: "Lossy")
+    ]
+
     var body: some View {
         List {
-            // MARK: - Hero Header
+            FeatureHintSection(
+                summary: "Supercharge site performance, CDN caching, and edge asset delivery.",
+                detail: "These switches change how Cloudflare delivers pages, scripts, fonts and images. Each one can be turned back off at any time.",
+                learnMoreURL: CloudflareDocs.speed
+            )
+
+            PlanAwareErrorSection(message: viewModel.errorMessage)
+
             Section {
-                VStack(spacing: 12) {
-                    ZStack {
-                        Circle()
-                            .fill(
-                                LinearGradient(
-                                    colors: [Color.purple.opacity(0.18), Color.indigo.opacity(0.12)],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                )
-                            )
-                            .frame(width: 64, height: 64)
-                        
-                        Image(systemName: "bolt.badge.clock.fill")
-                            .font(.title2.weight(.semibold))
-                            .foregroundStyle(.purple)
-                    }
-                    .padding(.top, 4)
-                    
-                    Text("Speed Optimization")
-                        .font(.title2.weight(.bold))
-                        .foregroundStyle(.primary)
-                    
-                    Text("Supercharge site performance, CDN caching, and edge asset delivery.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal, 16)
+                FeatureToggleRow(
+                    title: "Speed Brain", icon: AppSymbol.ai,
+                    settingId: "speed_brain", zoneId: zoneId,
+                    isOn: viewModel.speedBrain, isReady: isReady,
+                    viewModel: viewModel, onToast: "Speed Brain Enabled", offToast: "Speed Brain Disabled"
+                ) {
+                    await viewModel.updateSpeedBrain(zoneId: zoneId, isOn: $0)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
+                FeatureToggleRow(
+                    title: "Cloudflare Fonts", icon: AppSymbol.textFormat,
+                    settingId: "fonts", zoneId: zoneId,
+                    isOn: viewModel.fonts, isReady: isReady,
+                    viewModel: viewModel, onToast: "Fonts Acceleration Enabled", offToast: "Fonts Acceleration Disabled"
+                ) {
+                    await viewModel.updateFonts(zoneId: zoneId, isOn: $0)
+                }
+                FeatureToggleRow(
+                    title: "Smart Tiered Cache", icon: AppSymbol.tieredCache,
+                    settingId: SpeedSettingsService.smartTieredCacheId, zoneId: zoneId,
+                    isOn: viewModel.tieredCache, isReady: isReady,
+                    badge: PlanBadge(feature: .tieredCacheSmartTopology, zoneId: zoneId),
+                    viewModel: viewModel, onToast: "Smart Tiered Cache Enabled", offToast: "Smart Tiered Cache Disabled"
+                ) {
+                    await viewModel.updateTieredCache(zoneId: zoneId, isOn: $0)
+                }
+            } header: {
+                Text("Smart Acceleration")
+            } footer: {
+                FeatureFooter(text: "Speed Brain uses predictive prefetching to load web pages before users click.")
             }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets())
-            
-            // MARK: - Error Banner
-            if let errorMessage = viewModel.errorMessage {
-                Section {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "exclamationmark.triangle.fill", color: .red)
-                        Text(verbatim: errorMessage)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
-                    }
+
+            Section {
+                FeatureToggleRow(
+                    title: "Early Hints (HTTP 103)", icon: AppSymbol.sparkles,
+                    settingId: "early_hints", zoneId: zoneId,
+                    isOn: viewModel.earlyHints, isReady: isReady,
+                    viewModel: viewModel, onToast: "Early Hints Enabled", offToast: "Early Hints Disabled"
+                ) {
+                    await viewModel.updateEarlyHints(zoneId: zoneId, isOn: $0)
                 }
+                FeatureToggleRow(
+                    title: "Rocket Loader™", icon: AppSymbol.flame,
+                    settingId: "rocket_loader", zoneId: zoneId,
+                    isOn: viewModel.rocketLoader, isReady: isReady,
+                    viewModel: viewModel, onToast: "Rocket Loader™ Enabled", offToast: "Rocket Loader™ Disabled"
+                ) {
+                    await viewModel.updateRocketLoader(zoneId: zoneId, isOn: $0)
+                }
+            } header: {
+                Text("Compression & Script Loading")
+            } footer: {
+                FeatureFooter(text: """
+                Cloudflare now applies Brotli compression automatically, so it is no longer a setting. \
+                Rocket Loader defers JavaScript execution.
+                """)
             }
-            
-            // MARK: - AI & Modern Acceleration
-            Section(
-                header: Text("Smart Acceleration"),
-                footer: Text("Speed Brain uses predictive prefetching to load web pages before users click.")
-            ) {
-                // Speed Brain
-                Toggle(isOn: Binding(
-                    get: { viewModel.speedBrain },
-                    set: { val in
-                        HapticManager.selection()
-                        Task {
-                            await viewModel.updateSpeedBrain(zoneId: zoneId, isOn: val)
-                            ToastManager.shared.showSuccess(val ? LocalizedStringKey("Speed Brain Enabled") : LocalizedStringKey("Speed Brain Disabled"), icon: "brain.head.profile")
-                        }
-                    }
-                )) {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "brain.head.profile", color: .pink)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text("Speed Brain")
-                                    .font(.body)
-                                Text("AI Powered")
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.green.opacity(0.14))
-                                    .foregroundStyle(.green)
-                                    .clipShape(Capsule())
-                            }
-                            Text("Speculative HTML prefetching for instant page navigation.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+
+            Section {
+                FeaturePickerRow(
+                    title: "Polish (WebP)", icon: AppSymbol.image,
+                    settingId: "polish", zoneId: zoneId,
+                    selection: viewModel.polish, options: polishOptions, isReady: isReady
+                ) { value in
+                    viewModel.runWrite(successToast: "Polish Updated") { await viewModel.updatePolish(zoneId: zoneId, value: value) }
                 }
-                .disabled(!viewModel.hasFetchedData)
-                
-                // Cloudflare Fonts
-                Toggle(isOn: Binding(
-                    get: { viewModel.fonts },
-                    set: { val in
-                        HapticManager.selection()
-                        Task {
-                            await viewModel.updateFonts(zoneId: zoneId, isOn: val)
-                            ToastManager.shared.showSuccess(val ? LocalizedStringKey("Fonts Acceleration Enabled") : LocalizedStringKey("Fonts Acceleration Disabled"), icon: "textformat")
-                        }
-                    }
-                )) {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "textformat", color: .blue)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Cloudflare Fonts")
-                                .font(.body)
-                            Text("Accelerate Google Fonts with privacy-preserving edge caching.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .disabled(!viewModel.hasFetchedData)
-                
-                // Tiered Cache
-                Toggle(isOn: Binding(
-                    get: { viewModel.tieredCache },
-                    set: { val in
-                        HapticManager.selection()
-                        Task {
-                            await viewModel.updateTieredCache(zoneId: zoneId, isOn: val)
-                            ToastManager.shared.showSuccess(val ? LocalizedStringKey("Tiered Cache Enabled") : LocalizedStringKey("Tiered Cache Disabled"), icon: "square.stack.3d.up.fill")
-                        }
-                    }
-                )) {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "square.stack.3d.up.fill", color: .indigo)
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 6) {
-                                Text("Tiered Cache")
-                                    .font(.body)
-                                Text("Free")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.secondary.opacity(0.14))
-                                    .clipShape(Capsule())
-                            }
-                            Text("Use Cloudflare data centers as tiered caching layers.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .disabled(!viewModel.hasFetchedData)
-            }
-            
-            // MARK: - Compression & Scripts
-            Section(
-                header: Text("Compression & Script Loading"),
-                footer: Text("Brotli offers higher compression over standard Gzip. Rocket Loader defers JavaScript execution.")
-            ) {
-                // Brotli
-                Toggle(isOn: Binding(
-                    get: { viewModel.brotli },
-                    set: { val in
-                        HapticManager.selection()
-                        Task {
-                            await viewModel.updateBrotli(zoneId: zoneId, isOn: val)
-                            ToastManager.shared.showSuccess(val ? LocalizedStringKey("Brotli Enabled") : LocalizedStringKey("Brotli Disabled"), icon: "doc.zipper")
-                        }
-                    }
-                )) {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "doc.zipper", color: .teal)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Brotli Compression")
-                                .font(.body)
-                            Text("Speed up page load times for HTTPS traffic.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .disabled(!viewModel.hasFetchedData)
-                
-                // Early Hints
-                Toggle(isOn: Binding(
-                    get: { viewModel.earlyHints },
-                    set: { val in
-                        HapticManager.selection()
-                        Task {
-                            await viewModel.updateEarlyHints(zoneId: zoneId, isOn: val)
-                            ToastManager.shared.showSuccess(val ? LocalizedStringKey("Early Hints Enabled") : LocalizedStringKey("Early Hints Disabled"), icon: "sparkles")
-                        }
-                    }
-                )) {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "sparkles", color: .yellow)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Early Hints (HTTP 103)")
-                                .font(.body)
-                            Text("Preload linked critical assets while server compiles response.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .disabled(!viewModel.hasFetchedData)
-                
-                // Rocket Loader
-                Toggle(isOn: Binding(
-                    get: { viewModel.rocketLoader },
-                    set: { val in
-                        HapticManager.selection()
-                        Task {
-                            await viewModel.updateRocketLoader(zoneId: zoneId, isOn: val)
-                            ToastManager.shared.showSuccess(val ? LocalizedStringKey("Rocket Loader™ Enabled") : LocalizedStringKey("Rocket Loader™ Disabled"), icon: "flame.fill")
-                        }
-                    }
-                )) {
-                    HStack(spacing: 12) {
-                        ListRowIcon(icon: "flame.fill", color: .orange)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Rocket Loader™")
-                                .font(.body)
-                            Text("Prioritize website content by deferring JavaScript loading.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                .disabled(!viewModel.hasFetchedData)
-            }
-            
-            // MARK: - Image Optimization
-            Section(
-                header: Text("Image Optimization"),
-                footer: Text("Cloudflare Polish optimizes images on the fly, reducing payload for mobile visitors.")
-            ) {
-                HStack(spacing: 12) {
-                    ListRowIcon(icon: "photo.fill", color: .green)
-                    VStack(alignment: .leading, spacing: 2) {
-                        HStack(spacing: 6) {
-                            Text("Polish (WebP)")
-                                .font(.body)
-                                .lineLimit(1)
-                            Text("Pro")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.blue)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.blue.opacity(0.14))
-                                .clipShape(Capsule())
-                        }
-                        Text("Automatic image compression and modern WebP conversion.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Picker("Polish", selection: Binding(
-                        get: { viewModel.polish },
-                        set: { val in
-                            HapticManager.selection()
-                            Task {
-                                await viewModel.updatePolish(zoneId: zoneId, value: val)
-                                ToastManager.shared.showSuccess("Polish Updated to \(val.capitalized)", icon: "photo.fill")
-                            }
-                        }
-                    )) {
-                        Text("Off").tag("off")
-                        Text("Lossless").tag("lossless")
-                        Text("Lossy").tag("lossy")
-                    }
-                    .pickerStyle(.menu)
-                    .labelsHidden()
-                }
-                .disabled(!viewModel.hasFetchedData)
+            } header: {
+                Text("Image Optimization")
+            } footer: {
+                FeatureFooter(text: "Cloudflare Polish optimizes images on the fly, reducing payload for mobile visitors.")
             }
         }
         .listStyle(.insetGrouped)

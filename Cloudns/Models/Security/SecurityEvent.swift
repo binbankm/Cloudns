@@ -14,7 +14,7 @@ struct SecurityGraphQLZone: Codable, Sendable {
 
 struct SecurityEvent: Codable, Identifiable, Equatable, Sendable {
     var id: String { datetime + clientIP + ruleId }
-    
+
     let action: String
     let clientIP: String
     let clientCountryName: String
@@ -24,7 +24,7 @@ struct SecurityEvent: Codable, Identifiable, Equatable, Sendable {
     let edgeResponseStatus: Int?
     let host: String
     let ruleId: String
-    
+
     enum CodingKeys: String, CodingKey {
         case action
         case clientIP
@@ -36,13 +36,13 @@ struct SecurityEvent: Codable, Identifiable, Equatable, Sendable {
         case host = "clientRequestHTTPHost"
         case ruleId
     }
-    
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.action = (try? container.decode(String.self, forKey: .action)) ?? "block"
         self.clientIP = (try? container.decode(String.self, forKey: .clientIP)) ?? "0.0.0.0"
         self.clientCountryName = (try? container.decode(String.self, forKey: .clientCountryName)) ?? "XX"
-        
+
         if let asnStr = try? container.decode(String.self, forKey: .clientAsn) {
             self.clientAsn = asnStr
         } else if let asnInt = try? container.decode(Int.self, forKey: .clientAsn) {
@@ -50,14 +50,14 @@ struct SecurityEvent: Codable, Identifiable, Equatable, Sendable {
         } else {
             self.clientAsn = nil
         }
-        
+
         self.datetime = (try? container.decode(String.self, forKey: .datetime)) ?? DateFormatters.iso8601.string(from: Date())
         self.source = (try? container.decode(String.self, forKey: .source)) ?? "firewall"
         self.edgeResponseStatus = try? container.decodeIfPresent(Int.self, forKey: .edgeResponseStatus)
         self.host = (try? container.decode(String.self, forKey: .host)) ?? ""
         self.ruleId = (try? container.decode(String.self, forKey: .ruleId)) ?? UUID().uuidString
     }
-    
+
     init(
         action: String = "block",
         clientIP: String = "192.0.2.1",
@@ -79,5 +79,4 @@ struct SecurityEvent: Codable, Identifiable, Equatable, Sendable {
         self.host = host
         self.ruleId = ruleId
     }
-    
 }

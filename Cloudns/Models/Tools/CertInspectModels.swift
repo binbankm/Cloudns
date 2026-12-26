@@ -2,52 +2,75 @@ import Foundation
 
 // MARK: - SSL & TLS Certificate Diagnostic Models
 
+/// What a host actually presented during the TLS handshake. Every field is read from the
+/// presented certificate chain or the negotiated connection; anything that could not be read
+/// stays `nil`/empty instead of being guessed.
 public struct SSLCertDetails: Identifiable, Equatable, Sendable {
-    public var id: String { commonName + (issuer ?? "") }
-    public let commonName: String
+    public var id: String { host }
+    /// Host that was inspected.
+    public let host: String
+    /// Leaf certificate common name, when it has one.
+    public let commonName: String?
+    /// Subject of the next certificate in the chain (the leaf's issuer), when presented.
     public let issuer: String?
-    public let validityDaysRemaining: Int?
-    public let protocolNegotiated: String?
-    public let cipherSuite: String?
-    public let chainCount: Int
+    /// Leaf serial number as hex, when readable.
+    public let serialNumber: String?
+    /// Presented chain, leaf first.
     public let chainNames: [String]
-    public let isCloudflareEdge: Bool
-    public let validFrom: String?
-    public let validUntil: String?
+    public let validFrom: Date?
+    public let validUntil: Date?
+    /// DNS subject alternative names of the leaf.
     public let sans: [String]
-    public let signatureAlgorithm: String?
+    /// Negotiated TLS version (`TLSv1.3`), from the connection metrics.
+    public let protocolNegotiated: String?
+    /// Negotiated cipher suite name (or its IANA code when unnamed).
+    public let cipherSuite: String?
+    /// Leaf public key, e.g. `ECDSA 256 bits (P-256)` / `RSA 2048 bits`.
     public let keyTypeAndBits: String?
-    public let isExpired: Bool
-    
+    /// The response carried Cloudflare edge headers (`server: cloudflare` / `cf-ray`).
+    public let isCloudflareEdge: Bool
+
     public init(
-        commonName: String,
+        host: String,
+        commonName: String? = nil,
         issuer: String? = nil,
-        validityDaysRemaining: Int? = 90,
-        protocolNegotiated: String? = "TLSv1.3",
-        cipherSuite: String? = "TLS_AES_256_GCM_SHA384",
-        chainCount: Int = 2,
+        serialNumber: String? = nil,
         chainNames: [String] = [],
-        isCloudflareEdge: Bool = true,
-        validFrom: String? = nil,
-        validUntil: String? = nil,
+        validFrom: Date? = nil,
+        validUntil: Date? = nil,
         sans: [String] = [],
-        signatureAlgorithm: String? = "SHA-256 with RSA/ECDSA",
-        keyTypeAndBits: String? = "ECDSA 256 bits (P-256)",
-        isExpired: Bool = false
+        protocolNegotiated: String? = nil,
+        cipherSuite: String? = nil,
+        keyTypeAndBits: String? = nil,
+        isCloudflareEdge: Bool = false
     ) {
+        self.host = host
         self.commonName = commonName
         self.issuer = issuer
-        self.validityDaysRemaining = validityDaysRemaining
-        self.protocolNegotiated = protocolNegotiated
-        self.cipherSuite = cipherSuite
-        self.chainCount = chainCount
-        self.chainNames = chainNames.isEmpty ? [commonName, issuer ?? "Certificate Authority"] : chainNames
-        self.isCloudflareEdge = isCloudflareEdge
+        self.serialNumber = serialNumber
+        self.chainNames = chainNames
         self.validFrom = validFrom
         self.validUntil = validUntil
         self.sans = sans
-        self.signatureAlgorithm = signatureAlgorithm
+        self.protocolNegotiated = protocolNegotiated
+        self.cipherSuite = cipherSuite
         self.keyTypeAndBits = keyTypeAndBits
-        self.isExpired = isExpired
+        self.isCloudflareEdge = isCloudflareEdge
+    }
+
+    /// Whole days until expiry (negative once expired), `nil` when the expiry could not be read.
+    public var validityDaysRemaining: Int? {
+        guard let validUntil else { return nil }
+        return Int(ceil(validUntil.timeIntervalSinceNow / 86400))
+    }
+
+    public var isExpired: Bool {
+        guard let validUntil else { return false }
+        return validUntil < Date()
+    }
+
+    public var isNotYetValid: Bool {
+        guard let validFrom else { return false }
+        return validFrom > Date()
     }
 }

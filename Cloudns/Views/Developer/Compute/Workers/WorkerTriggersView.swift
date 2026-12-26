@@ -1,23 +1,24 @@
 import SwiftUI
 
 // MARK: - WorkerTriggersView
+
 // Apple HIG Compliant Cloudflare Worker Scheduled Cron Triggers
 
 struct WorkerTriggersView: View {
     let accountId: String
     let scriptName: String
-    
+
     @StateObject private var viewModel: WorkerTriggersViewModel
     @State private var showingAddCronSheet = false
     @State private var cronToDelete: WorkerSchedule?
     @State private var showingDeleteAlert = false
-    
+
     init(accountId: String, scriptName: String) {
         self.accountId = accountId
         self.scriptName = scriptName
         _viewModel = StateObject(wrappedValue: WorkerTriggersViewModel(accountId: accountId, scriptName: scriptName))
     }
-    
+
     var body: some View {
         contentView
             .navigationTitle("Cron Triggers")
@@ -27,7 +28,7 @@ struct WorkerTriggersView: View {
                     Button {
                         showingAddCronSheet = true
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: AppSymbol.add)
                     }
                     .accessibilityLabel("Add Cron Trigger")
                 }
@@ -48,7 +49,7 @@ struct WorkerTriggersView: View {
                     Task {
                         do {
                             try await viewModel.deleteSchedule(cron: cron.cron)
-                            ToastManager.shared.showSuccess("Cron Trigger Deleted", icon: "trash.fill")
+                            ToastManager.shared.showSuccess("Cron Trigger Deleted")
                             HapticManager.notification(.success)
                         } catch {
                             ToastManager.shared.showError("Failed to Delete Trigger")
@@ -61,14 +62,14 @@ struct WorkerTriggersView: View {
                 Text("Are you sure you want to delete trigger '\(cron.cron)'?")
             }
     }
-    
+
     @ViewBuilder
     private var contentView: some View {
         List {
             if !viewModel.schedules.isEmpty {
                 Section(
                     header: Text("Scheduled Triggers (\(viewModel.schedules.count))"),
-                    footer: Text("Cloudflare evaluates Cron triggers in UTC.")
+                    footer: FeatureFooter(text: "Cloudflare evaluates Cron triggers in UTC.")
                 ) {
                     ForEach(viewModel.schedules) { schedule in
                         cronRow(schedule)
@@ -76,28 +77,25 @@ struct WorkerTriggersView: View {
                                 Button {
                                     copyToClipboard(schedule.cron, toast: "Cron Expression Copied")
                                 } label: {
-                                    Label("Copy Cron Expression", systemImage: "doc.on.doc")
+                                    Label("Copy Cron Expression", systemImage: AppSymbol.copy)
                                 }
-                                
+
                                 Divider()
-                                
+
                                 Button(role: .destructive) {
                                     cronToDelete = schedule
                                     showingDeleteAlert = true
                                     HapticManager.impact(.medium)
                                 } label: {
-                                    Label("Delete Trigger", systemImage: "trash")
+                                    Label("Delete Trigger", systemImage: AppSymbol.delete)
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
+                                ConfirmDeleteSwipeButton {
                                     cronToDelete = schedule
                                     showingDeleteAlert = true
                                     HapticManager.impact(.medium)
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
                                 }
-                                .tint(.red)
                             }
                     }
                 }
@@ -109,7 +107,7 @@ struct WorkerTriggersView: View {
             loadingMessage: "Loading Triggers…",
             isEmpty: viewModel.hasFetchedData && viewModel.schedules.isEmpty,
             emptyTitle: "No Cron Triggers",
-            emptySystemImage: "clock.badge.exclamationmark",
+            emptySystemImage: AppSymbol.schedule,
             emptyDescription: "Run this Worker on a recurring schedule with Cron syntax.",
             emptyActionTitle: "Add Trigger",
             emptyAction: { showingAddCronSheet = true },
@@ -117,27 +115,20 @@ struct WorkerTriggersView: View {
             retryAction: { Task { await viewModel.fetchSchedules() } }
         )
     }
-    
+
     @ViewBuilder
     private func cronRow(_ schedule: WorkerSchedule) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: "clock.arrow.2.circlepath", color: .purple)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(schedule.cron)
-                    .font(.body.monospaced())
-                    .foregroundStyle(.primary)
-                
-                if let modified = schedule.modifiedOn ?? schedule.createdOn, let date = DateFormatters.parseISO8601(modified) {
-                    Text("Configured: \(date.displayFormatted(date: .abbreviated, time: .omitted))")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            
-            Spacer()
-        }
-        .padding(.vertical, 2)
+        IconListRow(
+            title: Text(verbatim: schedule.cron),
+            subtitle: configuredText(schedule),
+            systemImage: AppSymbol.schedule
+        )
+    }
+
+    private func configuredText(_ schedule: WorkerSchedule) -> Text? {
+        guard let modified = schedule.modifiedOn ?? schedule.createdOn,
+              let date = DateFormatters.parseISO8601(modified) else { return nil }
+        return Text("Configured: \(date.displayFormatted(date: .abbreviated, time: .omitted))")
     }
 }
 
@@ -146,11 +137,11 @@ struct WorkerTriggersView: View {
 struct AddCronTriggerSheetView: View {
     @ObservedObject var viewModel: WorkerTriggersViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var cronExpression = "*/15 * * * *"
     @State private var isSaving = false
     @State private var errorMessage: String?
-    
+
     private let presets = [
         ("Every minute", "* * * * *"),
         ("Every 5 minutes", "*/5 * * * *"),
@@ -159,48 +150,33 @@ struct AddCronTriggerSheetView: View {
         ("Daily at midnight UTC", "0 0 * * *"),
         ("Weekly on Sunday", "0 0 * * 0")
     ]
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Cron Expression"), footer: Text("Standard 5-segment cron format: minute hour day-of-month month day-of-week (UTC).")) {
-                    TextField("*/15 * * * *", text: $cronExpression)
-                        .font(.body.monospaced())
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                Section {
+                    LabeledFormField(
+                        title: "Cron Expression", text: $cronExpression,
+                        prompt: "*/15 * * * *", keyboard: .asciiCapable, isTechnical: true
+                    )
+                } footer: {
+                    FeatureFooter(text: "Standard 5-segment cron format: minute hour day-of-month month day-of-week (UTC).")
                 }
-                
+
                 Section(header: Text("Common Presets")) {
                     ForEach(presets, id: \.1) { name, expr in
-                        Button {
-                            HapticManager.selection()
+                        SelectionOptionRow(
+                            title: Text(LocalizedStringKey(name)),
+                            subtitle: Text(verbatim: expr),
+                            systemImage: AppSymbol.schedule,
+                            isSelected: cronExpression == expr
+                        ) {
                             cronExpression = expr
-                        } label: {
-                            HStack {
-                                Text(name)
-                                    .font(.body)
-                                    .foregroundStyle(.primary)
-                                Spacer()
-                                Text(expr)
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                            }
                         }
                     }
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Add Cron Trigger")
@@ -217,7 +193,7 @@ struct AddCronTriggerSheetView: View {
                             errorMessage = nil
                             do {
                                 try await viewModel.addSchedule(cron: cronExpression)
-                                ToastManager.shared.showSuccess("Cron Trigger Added", icon: "checkmark.circle.fill")
+                                ToastManager.shared.showSuccess("Cron Trigger Added")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {

@@ -3,19 +3,21 @@ import Foundation
 // MARK: - AppStorage & UserDefaults Keys
 
 public enum AppStorageKey: Sendable {
-    nonisolated public static let isLoggedIn = "isLoggedIn"
-    nonisolated public static let activeAccountEmail = "activeAccountEmail"
-    nonisolated public static let hasSeenOnboarding = "hasSeenOnboarding"
-    nonisolated public static let isAppLockEnabled = "isAppLockEnabled"
-    nonisolated public static let autoLockTimeout = "autoLockTimeout"
-    nonisolated public static let lastBackgroundTime = "lastBackgroundTime"
-    nonisolated public static let themePreference = "themePreference"
-    nonisolated public static let themeColor = "themeColor"
-    nonisolated public static let appLanguage = "appLanguage"
-    nonisolated public static let hapticsEnabled = "hapticsEnabled"
-    nonisolated public static let hasRunBeforeAppInstallation = "hasRunBeforeAppInstallation"
-    nonisolated public static let keychainService = "com.cloudflare.api"
-    nonisolated public static let recentZoneIds = "cloudns.recent.zone.ids"
+    public nonisolated static let isLoggedIn = "isLoggedIn"
+    public nonisolated static let activeAccountEmail = "activeAccountEmail"
+    public nonisolated static let hasSeenOnboarding = "hasSeenOnboarding"
+    public nonisolated static let isAppLockEnabled = "isAppLockEnabled"
+    public nonisolated static let autoLockTimeout = "autoLockTimeout"
+    public nonisolated static let lastBackgroundTime = "lastBackgroundTime"
+    public nonisolated static let themePreference = "themePreference"
+    public nonisolated static let themeColor = "themeColor"
+    public nonisolated static let appLanguage = "appLanguage"
+    public nonisolated static let hapticsEnabled = "hapticsEnabled"
+    public nonisolated static let hasRunBeforeAppInstallation = "hasRunBeforeAppInstallation"
+    public nonisolated static let keychainService = "com.cloudflare.api"
+    public nonisolated static let recentZoneIds = "cloudns.recent.zone.ids"
+    /// Local Tools-tab usage log (`ToolUsageLog`, JSON).
+    public nonisolated static let toolUsageLog = "cloudns.tool.usage.log"
 }
 
 // MARK: - Type-Safe Notifications
@@ -27,6 +29,8 @@ public extension Notification.Name {
     nonisolated static let developerResourceMutated = Notification.Name("com.cloudns.developerResourceMutated")
     nonisolated static let recentZonesDidUpdate = Notification.Name("com.cloudns.recentZonesDidUpdate")
     nonisolated static let accountSwitched = Notification.Name("com.cloudns.accountSwitched")
+    /// Posted when the user picks another Cloudflare account under the same login.
+    nonisolated static let cloudflareAccountChanged = Notification.Name("com.cloudns.cloudflareAccountChanged")
     nonisolated static let appWillEnterForeground = Notification.Name("com.cloudns.appWillEnterForeground")
     nonisolated static let localCachePurged = Notification.Name("com.cloudns.localCachePurged")
 }

@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 
 // MARK: - AccessAppsView
+
 // Apple HIG Compliant Cloudflare Zero Trust Access Protected Applications
 
 struct AccessAppsView: View {
@@ -10,14 +11,15 @@ struct AccessAppsView: View {
     @State private var appToDelete: AccessApp?
     @State private var showingDeleteAlert = false
     @State private var showingAddSheet = false
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: AccessAppsViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(summary: "Zero Trust identity & security policies")
             if !viewModel.filteredApps.isEmpty {
                 Section("Protected Applications (\(viewModel.apps.count))") {
                     ForEach(viewModel.filteredApps) { app in
@@ -29,34 +31,31 @@ struct AccessAppsView: View {
                             Button {
                                 copyToClipboard(app.domain, toast: "Domain Copied")
                             } label: {
-                                Label("Copy Domain", systemImage: "doc.on.doc")
+                                Label("Copy Domain", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Button {
                                 copyToClipboard(app.name, toast: "App Name Copied")
                             } label: {
-                                Label("Copy App Name", systemImage: "tag")
+                                Label("Copy App Name", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 HapticManager.impact(.medium)
                                 appToDelete = app
                                 showingDeleteAlert = true
                             } label: {
-                                Label("Delete Application", systemImage: "trash")
+                                Label("Delete Application", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 appToDelete = app
                                 showingDeleteAlert = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
                         }
                     }
                 }
@@ -68,12 +67,13 @@ struct AccessAppsView: View {
             loadingMessage: "Loading Access Applications…",
             isEmpty: viewModel.hasFetchedData && viewModel.apps.isEmpty && viewModel.errorMessage == nil,
             emptyTitle: "No Access Applications",
+            emptySystemImage: AppSymbol.access,
             emptyDescription: "Zero Trust Access secures self-hosted and SaaS applications with identity-driven policies.",
             emptyActionTitle: "Add Application",
             emptyAction: { showingAddSheet = true },
             isSearchEmpty: viewModel.hasFetchedData && !viewModel.apps.isEmpty && viewModel.filteredApps.isEmpty && !viewModel.searchText.isEmpty,
             searchQuery: viewModel.searchText,
-            errorMessage: viewModel.errorMessage.map { LocalizedStringKey($0) },
+            errorMessage: viewModel.apps.isEmpty ? viewModel.errorMessage.map { LocalizedStringKey($0) } : nil,
             retryAction: { Task { await viewModel.fetchApps() } }
         )
         .scrollDismissesKeyboard(.interactively)
@@ -89,7 +89,7 @@ struct AccessAppsView: View {
                 Button {
                     showingAddSheet = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
                 .accessibilityLabel("Add Access Application")
             }
@@ -100,9 +100,10 @@ struct AccessAppsView: View {
         .confirmationDialog("Delete Application", isPresented: $showingDeleteAlert, titleVisibility: .visible, presenting: appToDelete) { app in
             Button("Delete '\(app.name)'", role: .destructive) {
                 Task {
-                    await viewModel.deleteApp(id: app.id)
-                    ToastManager.shared.showSuccess("Application Deleted", icon: "trash.fill")
-                    HapticManager.notification(.success)
+                    if await viewModel.succeeded({ await viewModel.deleteApp(id: app.id) }) {
+                        ToastManager.shared.showSuccess("Application Deleted")
+                        HapticManager.notification(.success)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -118,34 +119,19 @@ struct AccessAppsView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private func appRow(_ app: AccessApp) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: "lock.shield.fill", color: .blue)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(app.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                Text(app.domain)
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-            }
-            
-            Spacer()
-            
+        IconListRow(
+            title: Text(verbatim: app.name),
+            subtitle: Text(verbatim: app.domain),
+            systemImage: AppSymbol.access
+        ) {
             if let type = app.type {
-                Text(type.capitalized)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.purple)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.purple.opacity(0.12)))
+                Text(verbatim: AccessAppTypeLabel.text(for: type))
+                    .capsuleBadge(.neutral)
             }
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -154,13 +140,13 @@ struct AccessAppsView: View {
 struct AddAccessAppSheetView: View {
     @ObservedObject var viewModel: AccessAppsViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var name = ""
     @State private var domain = ""
     @State private var sessionDuration = "24h"
     @State private var isCreating = false
     @State private var errorMessage: String?
-    
+
     let durationOptions = [
         ("15 Minutes", "15m"),
         ("1 Hour", "1h"),
@@ -168,39 +154,31 @@ struct AddAccessAppSheetView: View {
         ("7 Days", "168h"),
         ("1 Month", "720h")
     ]
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Application Info") {
-                    TextField("App Name (e.g. Jira Internal)", text: $name)
-                        .font(.body)
-                        .textInputAutocapitalization(.words)
+                Section {
+                    LabeledFormField(title: "App Name", text: $name, prompt: "Jira Internal", autocapitalization: .words)
                         .submitLabel(.next)
-                    
-                    TextField("Domain (e.g. jira.example.com)", text: $domain)
-                        .font(.body.monospaced())
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.done)
+
+                    LabeledFormField(
+                        title: "Domain", text: $domain,
+                        prompt: "jira.example.com", keyboard: .URL, isTechnical: true
+                    )
+                    .submitLabel(.done)
                 }
-                
+
                 Section("Session Settings") {
                     Picker("Session Duration", selection: $sessionDuration) {
                         ForEach(durationOptions, id: \.1) { label, value in
-                            Text(verbatim: label).tag(value)
+                            Text(LocalizedStringKey(label)).tag(value)
                         }
                     }
+                    .selectableMenuValue()
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        Text(verbatim: err)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("New Access App")
@@ -222,7 +200,7 @@ struct AddAccessAppSheetView: View {
                                     sessionDuration: sessionDuration
                                 )
                                 HapticManager.notification(.success)
-                                ToastManager.shared.showSuccess("Access App Created", icon: "lock.shield.fill")
+                                ToastManager.shared.showSuccess("Access App Created")
                                 dismiss()
                             } catch {
                                 errorMessage = error.localizedDescription
@@ -236,6 +214,27 @@ struct AddAccessAppSheetView: View {
                 }
             }
             .interactiveDismissDisabled(isCreating)
+        }
+    }
+}
+
+// MARK: - Access application type label
+
+/// Readable, localized name for an Access application `type` (the API sends raw values like `self_hosted`).
+enum AccessAppTypeLabel {
+    static func text(for type: String) -> String {
+        switch type.lowercased() {
+        case "self_hosted": return String(localized: "Self-hosted")
+        case "saas": return "SaaS"
+        case "ssh": return "SSH"
+        case "vnc": return "VNC"
+        case "app_launcher": return String(localized: "App Launcher")
+        case "bookmark": return String(localized: "Bookmark")
+        case "infrastructure": return String(localized: "Infrastructure")
+        case "biso": return String(localized: "Browser Isolation")
+        case "warp": return "WARP"
+        default:
+            return type.replacingOccurrences(of: "_", with: " ").capitalized
         }
     }
 }

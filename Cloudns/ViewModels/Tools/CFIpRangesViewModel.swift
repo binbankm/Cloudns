@@ -1,36 +1,63 @@
-import Foundation
-import SwiftUI
 import Combine
+import Foundation
 
+/// Loads Cloudflare's published IP ranges and checks addresses against them.
 @MainActor
 final class CFIpRangesViewModel: BaseLoadableViewModel {
-    private let devToolsService: DevToolsServiceProtocol
-    
+    /// Result of checking one address.
+    enum MatchResult: Equatable {
+        case matched(cidr: String)
+        case notCloudflare
+        case invalidAddress
+    }
+
+    private let service: CFIpRangesServiceProtocol
+
     @Published var ipv4List: [String] = []
     @Published var ipv6List: [String] = []
-    @Published var selectedSegment = 0 // 0: IPv4, 1: IPv6
-    @Published var searchText: String = ""
-    
-    init(devToolsService: DevToolsServiceProtocol = DevToolsService.shared) {
-        self.devToolsService = devToolsService
+    @Published var testInput = "" {
+        didSet {
+            // A verdict belongs to the address it was computed for.
+            if testInput != oldValue { matchResult = nil }
+        }
+    }
+
+    @Published private(set) var matchResult: MatchResult?
+    @Published var exportFormat = FirewallExportFormat.nginx
+
+    init(service: CFIpRangesServiceProtocol = CFIpRangesService.shared) {
+        self.service = service
         super.init()
     }
-    
-    var filteredIPv4: [String] {
-        if searchText.isEmpty { return ipv4List }
-        return ipv4List.filter { $0.localizedStandardContains(searchText) }
+
+    /// The allowlist snippet in the selected format.
+    var exportText: String {
+        exportFormat.render(ipv4: ipv4List, ipv6: ipv6List)
     }
-    
-    var filteredIPv6: [String] {
-        if searchText.isEmpty { return ipv6List }
-        return ipv6List.filter { $0.localizedStandardContains(searchText) }
-    }
-    
+
     func fetchIPRanges() async {
         await executeLoadingTask {
-            let (v4, v6) = try await self.devToolsService.getCloudflareIPs()
-            self.ipv4List = v4
-            self.ipv6List = v6
+            let ranges = try await self.service.getCloudflareIPs()
+            self.ipv4List = ranges.ipv4
+            self.ipv6List = ranges.ipv6
+        }
+    }
+
+    /// Checks `testInput` against both range lists.
+    func testAddress() {
+        let address = testInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !address.isEmpty else {
+            matchResult = nil
+            return
+        }
+        guard CIDRMatcher.addressBytes(address) != nil else {
+            matchResult = .invalidAddress
+            return
+        }
+        if let cidr = CIDRMatcher.firstMatch(of: address, in: ipv4List + ipv6List) {
+            matchResult = .matched(cidr: cidr)
+        } else {
+            matchResult = .notCloudflare
         }
     }
 }
