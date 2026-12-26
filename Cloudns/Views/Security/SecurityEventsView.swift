@@ -1,25 +1,26 @@
 import SwiftUI
 
 // MARK: - SecurityEventsView
+
 // Apple HIG Compliant Cloudflare Security Events Log & Threat Activity Timeline
 
 struct SecurityEventsView: View {
     let zoneId: String
-    
+
     @StateObject private var viewModel = SecurityEventsViewModel()
     @State private var searchText = ""
-    
+
     private var displayedEvents: [SecurityEvent] {
         if searchText.isEmpty { return viewModel.events }
         return viewModel.events.filter {
             $0.clientIP.localizedStandardContains(searchText) ||
-            $0.clientCountryName.localizedStandardContains(searchText) ||
-            $0.action.localizedStandardContains(searchText) ||
-            $0.host.localizedStandardContains(searchText) ||
-            ($0.clientAsn ?? "").localizedStandardContains(searchText)
+                $0.clientCountryName.localizedStandardContains(searchText) ||
+                $0.action.localizedStandardContains(searchText) ||
+                $0.host.localizedStandardContains(searchText) ||
+                ($0.clientAsn ?? "").localizedStandardContains(searchText)
         }
     }
-    
+
     var body: some View {
         List {
             if !displayedEvents.isEmpty {
@@ -30,13 +31,13 @@ struct SecurityEventsView: View {
                                 Button {
                                     copyToClipboard(event.clientIP, toast: "Client IP Copied")
                                 } label: {
-                                    Label("Copy IP Address", systemImage: "doc.on.doc")
+                                    Label("Copy IP Address", systemImage: AppSymbol.copy)
                                 }
-                                
+
                                 Button {
                                     copyToClipboard(event.host, toast: "Host Copied")
                                 } label: {
-                                    Label("Copy Host URL", systemImage: "link")
+                                    Label("Copy Host URL", systemImage: AppSymbol.copy)
                                 }
                             }
                     }
@@ -44,7 +45,7 @@ struct SecurityEventsView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .always),
@@ -59,7 +60,7 @@ struct SecurityEventsView: View {
             isEmpty: viewModel.hasFetchedData && viewModel.events.isEmpty,
             empty: EmptyStateConfig(
                 title: "No Security Events",
-                systemImage: "checkmark.shield",
+                systemImage: AppSymbol.verified,
                 description: "Your site hasn't blocked any threats recently. Everything is secure!"
             ),
             searchQuery: (viewModel.hasFetchedData && displayedEvents.isEmpty && !searchText.isEmpty) ? searchText : nil,
@@ -80,100 +81,70 @@ struct SecurityEventsView: View {
 
 struct SecurityEventCardView: View {
     let event: SecurityEvent
-    
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                let actionColor = colorForAction(event.action)
-                Text(actionDisplayName(event.action))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(actionColor)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(actionColor.opacity(0.12)))
-                
-                Spacer()
-                
-                if let date = DateFormatters.parseISO8601(event.datetime) {
-                    Text(date.displayFormatted(date: .abbreviated, time: .shortened))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    Text(event.datetime)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+        VStack(alignment: .leading, spacing: 6) {
+            IconListRow(
+                title: Text(verbatim: "\(countryFlag(countryCode: event.clientCountryName)) \(event.clientIP)"),
+                subtitle: dateText,
+                systemImage: AppSymbol.securityAlert,
+                tone: statusTone
+            ) {
+                APIValueLabel.text(event.action)
+                    .capsuleBadge(toneForAction(event.action))
             }
-            
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("IP Address")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    
-                    HStack(spacing: 4) {
-                        Text(countryFlag(countryCode: event.clientCountryName))
-                        Text(event.clientIP)
-                            .font(.subheadline.monospacedDigit())
-                    }
-                }
-                
-                Spacer()
-                
+
+            HStack(spacing: 6) {
+                Text(verbatim: event.source.capitalized)
+                    .capsuleBadge(.neutral)
                 if let asn = event.clientAsn {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text("ASN")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                        Text("AS\(asn)")
-                            .font(.subheadline)
-                    }
+                    Text(verbatim: "AS\(asn)")
+                        .capsuleBadge(.neutral)
                 }
+                Spacer(minLength: 0)
             }
-            
-            Divider()
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Source / Engine")
+            .padding(.leading, IconSpec.listRow.columnWidth + LayoutSpacing.iconText)
+
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Image(systemName: AppSymbol.redirectTarget)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                Text(event.source.capitalized)
-                    .font(.footnote)
-            }
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Target URL")
-                    .font(.caption2)
+                    .accessibilityHidden(true)
+                Text(verbatim: event.host)
+                    .font(.caption.monospaced())
                     .foregroundStyle(.secondary)
-                Text(event.host)
-                    .font(.footnote.monospacedDigit())
-                    .foregroundStyle(.primary)
+                    .lineLimit(2)
             }
+            .padding(.leading, IconSpec.listRow.columnWidth + LayoutSpacing.iconText)
         }
         .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
-    
-    private func actionDisplayName(_ action: String) -> String {
-        switch action {
-        case "block": return "BLOCK"
-        case "challenge": return "LEGACY CAPTCHA"
-        case "js_challenge": return "JS CHALLENGE"
-        case "managed_challenge": return "MANAGED CHALLENGE"
-        case "log": return "LOG"
-        case "connectionClose": return "CONNECTION CLOSE"
-        default: return action.uppercased()
+
+    private var dateText: Text {
+        if let date = DateFormatters.parseISO8601(event.datetime) {
+            return Text(verbatim: date.displayFormatted(date: .abbreviated, time: .shortened))
+        }
+        return Text(verbatim: event.datetime)
+    }
+
+    private var statusTone: StatusTone? {
+        switch event.action {
+        case "block", "connectionClose": return .error
+        case "challenge", "js_challenge", "managed_challenge": return .warning
+        default: return nil
         }
     }
-    
-    private func colorForAction(_ action: String) -> Color {
+
+    private func toneForAction(_ action: String) -> BadgeTone {
         switch action {
-        case "block", "connectionClose": return .red
-        case "challenge", "js_challenge", "managed_challenge": return .orange
-        case "log": return .blue
-        default: return .secondary
+        case "block", "connectionClose": return .error
+        case "challenge", "js_challenge", "managed_challenge": return .warning
+        case "log": return .accent
+        default: return .neutral
         }
     }
-    
+
     private func countryFlag(countryCode: String) -> String {
         CountryCoordinates.flag(for: countryCode)
     }

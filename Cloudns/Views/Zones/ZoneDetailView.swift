@@ -1,12 +1,18 @@
 import SwiftUI
 
 // MARK: - ZoneDetailView
-// Apple HIG Compliant Domain Overview & Navigation Hub (iOS 16.0+)
 
+/// Zone page: header card (name, status/plan/setup chips, nameservers, quick actions), the
+/// nameserver re-check for pending zones and nine feature groups. Typing in the search field
+/// replaces the overview with every matching settings page.
 struct ZoneDetailView: View {
     let initialZone: Zone
     @State private var zone: Zone
+    @ObservedObject private var planStore = ZonePlanStore.shared
     @Environment(\.dismiss) private var dismiss
+    @State private var isCheckingActivation = false
+    @State private var searchText = ""
+    @State private var isFavorite = false
 
     init(zone: Zone) {
         self.initialZone = zone
@@ -14,228 +20,41 @@ struct ZoneDetailView: View {
     }
 
     var body: some View {
+        let tier = planStore.tier(for: zone.id)
         List {
-            // Domain Status & Info Section
-            Section(header: Text("Domain Info")) {
-                LabeledContent("Status") {
-                    statusBadge
+            if searchText.isEmpty {
+                ZoneHeaderSection(zone: zone, planLabel: planLabel)
+                if zone.status.lowercased() == "pending" {
+                    activationCheckSection
                 }
-                
-                if let planName = zone.plan?.displayName {
-                    LabeledContent("Plan") {
-                        Text(planName)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                
-                if let type = zone.type {
-                    LabeledContent("Setup Type") {
-                        Text(type.uppercased())
-                            .font(.subheadline.monospaced())
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                
-                if let nsArray = zone.nameServers, !nsArray.isEmpty {
-                    ForEach(Array(nsArray.enumerated()), id: \.offset) { index, ns in
-                        LabeledContent {
-                            Button {
-                                copyToClipboard(ns, toast: "Nameserver Copied")
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Text(ns)
-                                        .font(.subheadline.monospaced())
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                    
-                                    Image(systemName: "doc.on.doc")
-                                        .font(.caption2)
-                                        .foregroundStyle(.tint)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                        } label: {
-                            Text(nsArray.count > 1 ? LocalizedStringKey("Nameserver \(index + 1)") : LocalizedStringKey("Nameserver"))
-                                .font(.body)
-                                .foregroundStyle(.primary)
-                        }
-                    }
-                }
-            }
-
-            // Analytics
-            Section(header: Text("Analytics")) {
-                ZoneNavRowView(
-                    title: "Traffic",
-                    subtitle: "Requests, bandwidth, and threats",
-                    icon: "chart.xyaxis.line",
-                    color: .indigo,
-                    destination: ZoneAnalyticsView(zoneId: zone.id, zoneName: zone.name)
-                )
-            }
-
-            // DNS
-            Section(header: Text("DNS")) {
-                ZoneNavRowView(
-                    title: "Records",
-                    subtitle: "A, CNAME, MX, and TXT records",
-                    icon: "server.rack",
-                    color: .blue,
-                    destination: DNSRecordsView(zoneId: zone.id, zoneName: zone.name)
-                )
-                ZoneNavRowView(
-                    title: "DNSSEC",
-                    subtitle: "Sign DNS records to prevent spoofing",
-                    icon: "lock.shield.fill",
-                    color: .green,
-                    destination: DNSSECView(zoneId: zone.id, zoneName: zone.name)
-                )
-            }
-
-            // Security
-            Section(header: Text("Security")) {
-                ZoneNavRowView(
-                    title: "Security Events",
-                    subtitle: "Firewall activity and triggered rules",
-                    icon: "exclamationmark.shield.fill",
-                    color: .purple,
-                    destination: SecurityEventsView(zoneId: zone.id)
-                )
-                ZoneNavRowView(
-                    title: "WAF",
-                    subtitle: "Custom and managed rules",
-                    icon: "shield.lefthalf.filled",
-                    color: .red,
-                    destination: WAFCustomRulesView(zoneId: zone.id)
-                )
-                ZoneNavRowView(
-                    title: "Rate Limiting",
-                    subtitle: "Throttle excessive request rates",
-                    icon: "speedometer",
-                    color: .orange,
-                    destination: RateLimitingRulesView(zoneId: zone.id)
-                )
-                ZoneNavRowView(
-                    title: "IP Access Rules",
-                    subtitle: "Allow or block by IP, ASN, and country",
-                    icon: "network.badge.shield.half.filled",
-                    color: .blue,
-                    destination: IPAccessRulesView(zoneId: zone.id)
-                )
-                ZoneNavRowView(
-                    title: "Settings",
-                    subtitle: "Security level and Bot Fight Mode",
-                    icon: "slider.horizontal.3",
-                    color: .gray,
-                    destination: SecuritySettingsView(zoneId: zone.id)
-                )
-            }
-
-            // SSL / TLS
-            Section(header: Text("SSL/TLS")) {
-                ZoneNavRowView(
-                    title: "Overview",
-                    subtitle: "Encryption mode and HTTPS settings",
-                    icon: "lock.shield.fill",
-                    color: .orange,
-                    destination: SSLSettingsView(zoneId: zone.id)
-                )
-                ZoneNavRowView(
-                    title: "Edge Certificates",
-                    subtitle: "Universal, ACM, and custom certificates",
-                    icon: "checkmark.seal.fill",
-                    color: .orange,
-                    destination: EdgeCertificatesView(zoneId: zone.id)
-                )
-            }
-
-            // Performance
-            Section(header: Text("Performance")) {
-                ZoneNavRowView(
-                    title: "Speed",
-                    subtitle: "Minification, Brotli, and HTTP/2",
-                    icon: "speedometer",
-                    color: .yellow,
-                    destination: SpeedSettingsView(zoneId: zone.id)
-                )
-                ZoneNavRowView(
-                    title: "Caching",
-                    subtitle: "Cache level, browser TTL, and cache purge",
-                    icon: "memorychip",
-                    color: .cyan,
-                    destination: CachingView(zoneId: zone.id)
-                )
-                ZoneNavRowView(
-                    title: "Rules",
-                    subtitle: "Transform, cache, redirect, and snippets",
-                    icon: "slider.horizontal.3",
-                    color: .teal,
-                    destination: RulesHubView(zoneId: zone.id)
-                )
-            }
-
-            // Network
-            Section(header: Text("Network")) {
-                ZoneNavRowView(
-                    title: "Network",
-                    subtitle: "WebSockets, QUIC, and gRPC",
-                    icon: "network",
-                    color: .purple,
-                    destination: NetworkCenterView(zoneId: zone.id, zoneName: zone.name)
-                )
-                ZoneNavRowView(
-                    title: "Load Balancing",
-                    subtitle: "Distribute traffic across origins",
-                    icon: "arrow.triangle.branch",
-                    color: .blue,
-                    badgeText: "ADD-ON",
-                    destination: LoadBalancerView(zoneId: zone.id)
-                )
-            }
-
-            // Email
-            Section(header: Text("Email")) {
-                ZoneNavRowView(
-                    title: "Email Routing",
-                    subtitle: "Forward addresses to your inbox",
-                    icon: "envelope.fill",
-                    color: .indigo,
-                    destination: EmailRoutingView(zoneId: zone.id, zoneName: zone.name)
-                )
-            }
-
-            // Content
-            Section(header: Text("Content")) {
-                ZoneNavRowView(
-                    title: "Scrape Shield",
-                    subtitle: "Email obfuscation and hotlink protection",
-                    icon: "eye.slash.fill",
-                    color: .gray,
-                    destination: ScrapeShieldView(zoneId: zone.id)
-                )
-            }
-
-            // Advanced
-            Section(header: Text("Advanced")) {
-                ZoneNavRowView(
-                    title: "Advanced",
-                    subtitle: "Pause proxy and delete domain",
-                    icon: "gearshape.2.fill",
-                    color: .red,
-                    destination: AdvancedZoneSettingsView(zoneId: zone.id, zoneName: zone.name, initialPaused: zone.paused)
-                )
+                featuresSection(tier: tier)
+            } else {
+                ZoneSettingsSections(zone: zone, searchText: searchText, tier: tier)
             }
         }
         .listStyle(.insetGrouped)
+        .keyboardDismissible()
+        .searchable(text: $searchText, placement: .navigationBarDrawer(displayMode: .automatic), prompt: Text("Search settings"))
+        .overlay {
+            if !searchText.isEmpty && !ZoneSettingsSections.hasResults(for: searchText) {
+                NativeSearchEmptyStateView(query: searchText)
+            }
+        }
         .navigationTitle(zone.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                favoriteButton
+            }
+        }
         .refreshable {
             await refreshZoneDetails()
+            await planStore.refresh(zoneId: zone.id)
         }
         .task {
+            planStore.register(zone)
             await refreshZoneDetails()
+            await planStore.ensureLoaded(zoneId: zone.id)
         }
         .onReceive(NotificationCenter.default.publisher(for: .zoneUpdated)) { _ in
             Task { await refreshZoneDetails() }
@@ -252,25 +71,73 @@ struct ZoneDetailView: View {
         .onAppear {
             RecentZonesManager.shared.recordVisit(zoneId: zone.id)
             WidgetDataStore.shared.syncZoneWithAnalytics(zone: zone)
+            isFavorite = FavoriteZonesManager.shared.isFavorite(zoneId: zone.id)
         }
     }
-    
-    @ViewBuilder
-    private var statusBadge: some View {
-        let status = zone.status.lowercased()
-        let isPending = status == "pending"
-        let isActive = status == "active"
-        let color: Color = isActive ? .green : (isPending ? .orange : .secondary)
-        
-        Text(zone.status.capitalized)
-            .font(.caption2.weight(.medium))
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(color.opacity(0.12))
-            .foregroundStyle(color)
-            .clipShape(Capsule())
+
+    /// Favourite domains come first in the zone widget's domain picker.
+    private var favoriteButton: some View {
+        Button {
+            FavoriteZonesManager.shared.toggle(zoneId: zone.id)
+            isFavorite = FavoriteZonesManager.shared.isFavorite(zoneId: zone.id)
+        } label: {
+            Image(systemName: isFavorite ? AppSymbol.favoriteSelected : AppSymbol.favorite)
+        }
+        .accessibilityLabel(Text(isFavorite ? LocalizedStringKey("Remove from Favorites") : LocalizedStringKey("Add to Favorites")))
     }
-    
+
+    // MARK: - Overview (hidden while searching)
+
+    private func featuresSection(tier: PlanTier) -> some View {
+        Section {
+            ForEach(ZoneFeatureGroup.allCases) { group in
+                ZoneFeatureGroupRow(zone: zone, group: group, tier: tier)
+            }
+        } header: {
+            Text("Features")
+        }
+    }
+
+    /// Pending zones can ask Cloudflare to re-check the nameservers right away.
+    private var activationCheckSection: some View {
+        Section {
+            FeatureButtonRow(
+                title: "Re-check Nameservers", icon: AppSymbol.sync,
+                trailing: {
+                    if isCheckingActivation {
+                        ProgressView()
+                    }
+                }
+            ) {
+                Task { await rerunActivationCheck() }
+            }
+            .disabled(isCheckingActivation)
+        } footer: {
+            FeatureFooter(text: "Cloudflare allows a new check every 5 minutes on paid plans and once an hour on the Free plan.")
+        }
+    }
+
+    private func rerunActivationCheck() async {
+        isCheckingActivation = true
+        defer { isCheckingActivation = false }
+        do {
+            try await ZoneService.shared.rerunActivationCheck(zoneId: zone.id)
+            HapticManager.notification(.success)
+            ToastManager.shared.showSuccess("Activation check requested")
+            await refreshZoneDetails()
+        } catch {
+            HapticManager.notification(.error)
+            ToastManager.shared.showError(raw: APIError.formatCloudflareError(error.localizedDescription))
+        }
+    }
+
+    /// Subscription-based plan when known, otherwise the legacy zone plan, otherwise "Unknown Plan".
+    private var planLabel: String {
+        let tier = planStore.tier(for: zone.id)
+        if tier.isKnown { return tier.displayName }
+        return zone.plan?.displayName ?? PlanTier.unknown.displayName
+    }
+
     private func refreshZoneDetails() async {
         do {
             let updated = try await ZoneService.shared.getZoneDetails(zoneId: initialZone.id)
@@ -278,70 +145,12 @@ struct ZoneDetailView: View {
                 withAnimation {
                     self.zone = updated
                 }
+                planStore.register(updated)
                 RecentZonesManager.shared.recordVisit(zoneId: updated.id)
                 WidgetDataStore.shared.syncZoneWithAnalytics(zone: updated)
             }
         } catch {
-            // Keep current zone snapshot if offline
-        }
-    }
-}
-
-// MARK: - ZoneNavRowView
-
-struct ZoneNavRowView<Destination: View>: View {
-    let title: LocalizedStringKey
-    let subtitle: LocalizedStringKey
-    let icon: String
-    let color: Color
-    let badgeText: LocalizedStringKey?
-    let destination: Destination
-
-    init(
-        title: LocalizedStringKey,
-        subtitle: LocalizedStringKey,
-        icon: String,
-        color: Color,
-        badgeText: LocalizedStringKey? = nil,
-        destination: Destination
-    ) {
-        self.title = title
-        self.subtitle = subtitle
-        self.icon = icon
-        self.color = color
-        self.badgeText = badgeText
-        self.destination = destination
-    }
-
-    var body: some View {
-        NavigationLink(destination: destination) {
-            HStack(spacing: 12) {
-                ListRowIcon(icon: icon, color: color)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
-                        Text(title)
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                        
-                        if let badgeText {
-                            Text(badgeText)
-                                .font(.caption2.weight(.bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Color.orange.opacity(0.14))
-                                .foregroundStyle(.orange)
-                                .clipShape(Capsule())
-                        }
-                    }
-                    
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(.vertical, 2)
-            .accessibilityElement(children: .combine)
+            // Keep the current zone snapshot when offline.
         }
     }
 }

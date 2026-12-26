@@ -9,7 +9,7 @@ public struct D1ColumnInfo: Identifiable, Equatable, Sendable {
     public let notNull: Bool
     public let defaultValue: String?
     public let isPrimaryKey: Bool
-    
+
     public init(
         name: String,
         type: String,
@@ -31,7 +31,7 @@ public struct D1TableRow: Identifiable, Equatable, Sendable {
     public let id: String
     public let rowid: String?
     public let values: [String: String]
-    
+
     public init(index: Int, values: [String: String]) {
         self.rowid = values["_rowid_"]
         if let rid = values["_rowid_"], !rid.isEmpty {
@@ -56,17 +56,17 @@ public struct D1RowContext: Identifiable, Sendable {
     public let id: UUID
     public let isEditing: Bool
     public let row: [String: String]?
-    
+
     public init(id: UUID = UUID(), isEditing: Bool, row: [String: String]?) {
         self.id = id
         self.isEditing = isEditing
         self.row = row
     }
-    
+
     public static var insert: D1RowContext {
         D1RowContext(isEditing: false, row: nil)
     }
-    
+
     public static func edit(row: [String: String]) -> D1RowContext {
         D1RowContext(isEditing: true, row: row)
     }

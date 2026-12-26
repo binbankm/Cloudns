@@ -5,98 +5,28 @@ import WidgetKit
 
 public struct WorkerSmallWidgetView: View {
     let snapshot: WorkerWidgetSnapshot
-    
-    public init(snapshot: WorkerWidgetSnapshot) {
+
+    /// The timeline entry's date, used to show how old the data is.
+    let referenceDate: Date
+
+    public init(snapshot: WorkerWidgetSnapshot, referenceDate: Date) {
         self.snapshot = snapshot
+        self.referenceDate = referenceDate
     }
-    
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Header: Worker Icon + Name + Active Dot
-            HStack(spacing: 5) {
-                Image(systemName: "bolt.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(.orange)
-                
-                Text(snapshot.name)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                
-                Spacer(minLength: 0)
-                
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 7, height: 7)
+        VStack(alignment: .leading, spacing: 5) {
+            WidgetSmallHeader(icon: AppSymbol.workers, name: snapshot.name)
+            WidgetFreshnessLabel(lastUpdated: snapshot.lastUpdated, now: referenceDate, kind: .worker)
+
+            VStack(spacing: 0) {
+                WorkerMetricRows(snapshot: snapshot, longTitles: false)
             }
-            
-            Spacer(minLength: 0)
-            
-            // 2x2 Metric Grid (Requests, Success Rate, CPU Time, Errors)
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    metricCard(
-                        title: "Requests",
-                        value: snapshot.formattedRequests,
-                        icon: "play.circle.fill",
-                        color: .orange
-                    )
-                    
-                    metricCard(
-                        title: "Success",
-                        value: snapshot.formattedSuccessRate,
-                        icon: "checkmark.circle.fill",
-                        color: .green
-                    )
-                }
-                
-                HStack(spacing: 6) {
-                    metricCard(
-                        title: "CPU Time",
-                        value: snapshot.formattedCpuTime,
-                        icon: "stopwatch.fill",
-                        color: .blue
-                    )
-                    
-                    metricCard(
-                        title: "Errors",
-                        value: "\(snapshot.errors24h)",
-                        icon: "exclamationmark.triangle.fill",
-                        color: snapshot.errors24h > 0 ? .red : .secondary
-                    )
-                }
-            }
+            .dimmedWhenStale(snapshot.lastUpdated, now: referenceDate)
         }
-        .padding(11)
-        .widgetURL(URL(string: "cloudns://developer/workers/\(snapshot.id)"))
-    }
-    
-    @ViewBuilder
-    private func metricCard(title: LocalizedStringKey, value: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 8))
-                    .foregroundStyle(color)
-                
-                Text(title)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            
-            Text(value)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4.5)
-        .background(color.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .widgetContentPadding(12)
+        .widgetTextSizeLimit()
+        .widgetURL(WidgetLink.worker(snapshot.id))
     }
 }
 
@@ -104,123 +34,57 @@ public struct WorkerSmallWidgetView: View {
 
 public struct WorkerMediumWidgetView: View {
     let snapshot: WorkerWidgetSnapshot
-    
-    public init(snapshot: WorkerWidgetSnapshot) {
+
+    /// The timeline entry's date, used to show how old the data is.
+    let referenceDate: Date
+
+    public init(snapshot: WorkerWidgetSnapshot, referenceDate: Date) {
         self.snapshot = snapshot
+        self.referenceDate = referenceDate
     }
-    
+
     public var body: some View {
-        HStack(spacing: 14) {
-            // Left Column: Worker Identity & Badge
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: "bolt.fill")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.orange)
-                    
-                    Text(snapshot.name)
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                
-                Text("Cloudflare Worker")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                WidgetMediumHeader(
+                    icon: AppSymbol.workers,
+                    name: snapshot.name,
+                    subtitle: Text("Cloudflare Worker", bundle: .widgetResources)
+                )
                 Spacer(minLength: 0)
-                
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(Color.green)
-                        .frame(width: 6, height: 6)
-                    Text("Active")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    
-                    HStack(spacing: 2) {
-                        Image(systemName: "server.rack")
-                            .font(.system(size: 8))
-                        Text("V8 Edge")
-                            .font(.caption2.weight(.medium))
-                    }
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.orange.opacity(0.12))
-                    .clipShape(Capsule())
-                }
+                WidgetFreshnessLabel(lastUpdated: snapshot.lastUpdated, now: referenceDate, kind: .worker)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            
+            .frame(width: WidgetMediumLayout.identityWidth, alignment: .leading)
+
             Divider()
-                .padding(.vertical, 2)
-            
-            // Right Column: 2x2 Metric Grid
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    metricTile(
-                        title: "24h Invocations",
-                        value: snapshot.formattedRequests,
-                        icon: "play.circle.fill",
-                        color: .orange
-                    )
-                    
-                    metricTile(
-                        title: "Success Rate",
-                        value: snapshot.formattedSuccessRate,
-                        icon: "checkmark.circle.fill",
-                        color: .green
-                    )
-                }
-                
-                HStack(spacing: 6) {
-                    metricTile(
-                        title: "Avg CPU Time",
-                        value: snapshot.formattedCpuTime,
-                        icon: "stopwatch.fill",
-                        color: .blue
-                    )
-                    
-                    metricTile(
-                        title: "24h Errors",
-                        value: "\(snapshot.errors24h)",
-                        icon: "exclamationmark.triangle.fill",
-                        color: snapshot.errors24h > 0 ? .red : .secondary
-                    )
-                }
+
+            VStack(spacing: 0) {
+                WorkerMetricRows(snapshot: snapshot, longTitles: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .dimmedWhenStale(snapshot.lastUpdated, now: referenceDate)
         }
-        .padding(12)
-        .widgetURL(URL(string: "cloudns://developer/workers/\(snapshot.id)"))
+        .widgetContentPadding(12)
+        .widgetTextSizeLimit()
+        .widgetURL(WidgetLink.worker(snapshot.id))
     }
-    
-    @ViewBuilder
-    private func metricTile(title: LocalizedStringKey, value: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 8))
-                    .foregroundStyle(color)
-                
-                Text(title)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            
-            Text(value)
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(color.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+}
+
+// MARK: - Shared rows
+
+private struct WorkerMetricRows: View {
+    let snapshot: WorkerWidgetSnapshot
+    let longTitles: Bool
+
+    var body: some View {
+        WidgetMetricRow(title: longTitles ? "24h Invocations" : "Requests", value: snapshot.formattedRequests, icon: AppSymbol.run)
+        WidgetMetricRow(title: longTitles ? "Success Rate" : "Success", value: snapshot.formattedSuccessRate, icon: AppSymbol.success)
+        WidgetMetricRow(title: longTitles ? "Avg CPU Time" : "CPU Time", value: snapshot.formattedCpuTime, icon: AppSymbol.stopwatch)
+        WidgetMetricRow(
+            title: longTitles ? "24h Errors" : "Errors",
+            value: snapshot.formattedErrors,
+            icon: AppSymbol.warning,
+            tint: (snapshot.errors24h ?? 0) > 0 ? WidgetStatusColor.error.color : .secondary
+        )
     }
 }

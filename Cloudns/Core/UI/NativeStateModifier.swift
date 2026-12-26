@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - NativeStateModifier & State Views
+
 // Apple HIG Declarative state views conforming to standard iOS 16.0+ styling
 
 public struct EmptyStateConfig {
@@ -9,7 +10,7 @@ public struct EmptyStateConfig {
     public var description: LocalizedStringKey?
     public var actionTitle: LocalizedStringKey?
     public var action: (() -> Void)?
-    
+
     public init(
         title: LocalizedStringKey,
         systemImage: String,
@@ -29,11 +30,11 @@ public struct EmptyStateConfig {
 
 public struct NativeLoadingStateView: View {
     public let message: LocalizedStringKey
-    
+
     public init(message: LocalizedStringKey = "Loading…") {
         self.message = message
     }
-    
+
     public var body: some View {
         VStack(spacing: 12) {
             ProgressView()
@@ -51,7 +52,9 @@ public struct NativeErrorStateView: View {
     public var title: LocalizedStringKey = "Unable to Load"
     public let message: LocalizedStringKey
     public var onRetry: (() -> Void)?
-    
+    /// Raw text, used to detect plan-restriction errors and offer an upgrade link.
+    private var rawMessage: String?
+
     public init(title: LocalizedStringKey = "Unable to Load", message: LocalizedStringKey, onRetry: (() -> Void)? = nil) {
         self.title = title
         self.message = message
@@ -62,24 +65,43 @@ public struct NativeErrorStateView: View {
         self.title = title
         self.message = LocalizedStringKey(message)
         self.onRetry = onRetry
+        self.rawMessage = message
     }
-    
+
     public var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(.orange)
-            
+            Image(systemName: AppSymbol.warning)
+                .font(IconStyle.emptyStateFont)
+                .foregroundStyle(StatusTone.warning.textColor)
+
             Text(title)
                 .font(.headline)
                 .foregroundStyle(.primary)
-            
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-            
+
+            if PlanErrorTranslator.isPlanRestriction(rawMessage) {
+                Text(PlanErrorTranslator.localizedExplanation)
+                    .font(.subheadline)
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+
+            Group {
+                if let rawMessage {
+                    ErrorMessageText(rawMessage)
+                } else {
+                    Text(message)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .padding(.horizontal, 24)
+
+            if PlanErrorTranslator.isPlanRestriction(rawMessage) {
+                CloudflareUpgradeLink()
+            }
+
             if let onRetry {
                 Button("Try Again", action: onRetry)
                     .buttonStyle(.bordered)
@@ -97,7 +119,7 @@ public struct NativeEmptyStateView: View {
     public var description: LocalizedStringKey?
     public var actionTitle: LocalizedStringKey?
     public var action: (() -> Void)?
-    
+
     public init(
         title: LocalizedStringKey,
         systemImage: String,
@@ -111,17 +133,17 @@ public struct NativeEmptyStateView: View {
         self.actionTitle = actionTitle
         self.action = action
     }
-    
+
     public var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: systemImage)
-                .font(.system(size: 48, weight: .light))
+            Image(systemName: ListRowIcon.outline(of: systemImage))
+                .font(IconStyle.emptyStateFont)
                 .foregroundStyle(.secondary)
-            
+
             Text(title)
                 .font(.headline)
                 .foregroundStyle(.primary)
-            
+
             if let description {
                 Text(description)
                     .font(.subheadline)
@@ -129,10 +151,10 @@ public struct NativeEmptyStateView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 32)
             }
-            
+
             if let actionTitle, let action {
                 Button(actionTitle, action: action)
-                    .buttonStyle(.borderedProminent)
+                    .accentProminentButton()
                     .padding(.top, 8)
             }
         }
@@ -143,21 +165,21 @@ public struct NativeEmptyStateView: View {
 
 public struct NativeSearchEmptyStateView: View {
     public let query: String
-    
+
     public init(query: String) {
         self.query = query
     }
-    
+
     public var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 44, weight: .light))
+            Image(systemName: AppSymbol.search)
+                .font(IconStyle.emptyStateFont)
                 .foregroundStyle(.secondary)
-            
+
             Text("No Results for \"\(query)\"")
                 .font(.headline)
                 .foregroundStyle(.primary)
-            
+
             Text("Check the spelling or try a new search.")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
@@ -208,7 +230,7 @@ public extension View {
         loadingMessage: LocalizedStringKey = "Loading…",
         isEmpty: Bool = false,
         emptyTitle: LocalizedStringKey = "No Data",
-        emptySystemImage: String = "tray",
+        emptySystemImage: String = AppSymbol.inbox,
         emptyDescription: LocalizedStringKey? = nil,
         emptyActionTitle: LocalizedStringKey? = nil,
         emptyAction: (() -> Void)? = nil,
@@ -232,6 +254,50 @@ public extension View {
                     actionTitle: emptyActionTitle,
                     action: emptyAction
                 )
+            }
+        }
+    }
+}
+
+// MARK: - Inline load status (detail pages that already show data passed in)
+
+/// A list section for detail pages that show data handed over from the list while extra
+/// details load: a progress row on first load, and a retryable error row when loading fails.
+/// Unlike the full-page state, it keeps the data that is already on screen visible.
+public struct InlineLoadStatusSection: View {
+    public let isLoading: Bool
+    public let hasFetchedData: Bool
+    public let errorMessage: String?
+    public var onRetry: () -> Void
+
+    public init(isLoading: Bool, hasFetchedData: Bool, errorMessage: String?, onRetry: @escaping () -> Void) {
+        self.isLoading = isLoading
+        self.hasFetchedData = hasFetchedData
+        self.errorMessage = errorMessage
+        self.onRetry = onRetry
+    }
+
+    public var body: some View {
+        if let errorMessage, !isLoading {
+            Section {
+                VStack(alignment: .leading, spacing: 8) {
+                    Label("Some details could not be loaded", systemImage: AppSymbol.warning)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(StatusTone.warning.textColor)
+                    ErrorMessageText(errorMessage, font: .footnote, alignment: .leading)
+                    Button("Try Again", action: onRetry)
+                        .buttonStyle(.bordered)
+                }
+                .padding(.vertical, 4)
+            }
+        } else if isLoading && !hasFetchedData {
+            Section {
+                HStack(spacing: 10) {
+                    ProgressView()
+                    Text("Loading…")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
             }
         }
     }

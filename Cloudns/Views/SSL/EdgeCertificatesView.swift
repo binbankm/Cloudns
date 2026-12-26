@@ -1,43 +1,98 @@
 import SwiftUI
 
 // MARK: - EdgeCertificatesView
+
 // Apple HIG Compliant Cloudflare Edge Certificates & Universal SSL (iOS 16.0+)
 
 struct EdgeCertificatesView: View {
     let zoneId: String
-    
+
     @StateObject private var viewModel = EdgeCertificatesViewModel()
     @State private var searchText = ""
     @State private var certToDelete: EdgeCertificateModel?
     @State private var showingDeleteConfirm = false
-    
+    @State private var showingUploadSheet = false
+    @ObservedObject private var planStore = ZonePlanStore.shared
+
+    private var customCertificatesBlocked: Bool {
+        CloudflareFeatureCatalog.isBlocked(.customCertificates, tier: planStore.tier(for: zoneId))
+    }
+
     private var displayedCertificates: [EdgeCertificateModel] {
         if searchText.isEmpty { return viewModel.certificates }
         return viewModel.certificates.filter {
             $0.hosts.joined(separator: " ").localizedStandardContains(searchText) ||
-            $0.issuer.localizedStandardContains(searchText) ||
-            $0.type.localizedStandardContains(searchText)
+                $0.issuer.localizedStandardContains(searchText) ||
+                $0.type.localizedStandardContains(searchText)
         }
     }
-    
+
     var body: some View {
+        certificateList
+            .loadsZonePlan(zoneId)
+    }
+
+    @ViewBuilder
+    private var certificateList: some View {
         List {
+            FeatureHintSection(summary: "Universal, ACM, and custom certificates")
+
             Section(
                 header: Text("Universal SSL"),
-                footer: Text("Cloudflare signs and issues free SSL/TLS edge certificates for your domain and subdomains automatically.")
+                footer: FeatureFooter(text: "Cloudflare signs and issues free SSL/TLS edge certificates for your domain and subdomains automatically.")
             ) {
-                Toggle("Enable Universal SSL", isOn: Binding(
-                    get: { viewModel.isUniversalSSLEnabled },
-                    set: { newValue in
-                        HapticManager.selection()
-                        Task {
-                            await viewModel.toggleUniversalSSL(zoneId: zoneId, enabled: newValue)
-                            ToastManager.shared.showSuccess(newValue ? LocalizedStringKey("Universal SSL Enabled") : LocalizedStringKey("Universal SSL Disabled"), icon: "lock.shield.fill")
+                FeatureToggleRow(
+                    title: "Enable Universal SSL", icon: AppSymbol.certificate,
+                    settingId: nil,
+                    isOn: viewModel.isUniversalSSLEnabled,
+                    isReady: viewModel.hasFetchedData
+                ) { newValue in
+                    Task {
+                        if await viewModel.succeeded({ await viewModel.toggleUniversalSSL(zoneId: zoneId, enabled: newValue) }) {
+                            ToastManager.shared.showSuccess(
+                                newValue ? LocalizedStringKey("Universal SSL Enabled") : LocalizedStringKey("Universal SSL Disabled")
+                            )
                         }
                     }
-                ))
+                }
             }
-            
+
+            Section {
+                Button {
+                    showingUploadSheet = true
+                } label: {
+                    IconListRow(
+                        title: Text("Upload Custom Certificate"),
+                        systemImage: AppSymbol.upload,
+                        isActive: !customCertificatesBlocked
+                    ) {
+                        PlanBadge(feature: .customCertificates, zoneId: zoneId)
+                    }
+                }
+                .disabled(customCertificatesBlocked)
+
+                NavigationLink {
+                    OriginCertificatesView(zoneId: zoneId)
+                } label: {
+                    IconListRow(
+                        title: Text("Origin Certificates"),
+                        subtitle: Text("Free on every plan. Encrypts traffic between Cloudflare and your origin server."),
+                        systemImage: AppSymbol.lockShield
+                    )
+                }
+                .accessibilityIdentifier("origin-certificates")
+            } header: {
+                Text("Certificates")
+            } footer: {
+                FeatureFooter(text: "Custom certificates are available on Business and Enterprise plans (Business: 5 modern + 1 legacy).")
+            }
+
+            if viewModel.hasFetchedData && viewModel.certificates.isEmpty && searchText.isEmpty {
+                Section {
+                    InlineEmptyRow("No Edge Certificates")
+                }
+            }
+
             if !displayedCertificates.isEmpty {
                 Section(header: Text("Active Certificates (\(displayedCertificates.count))")) {
                     ForEach(displayedCertificates) { cert in
@@ -46,37 +101,34 @@ struct EdgeCertificatesView: View {
                                 Button {
                                     copyToClipboard(cert.hosts.joined(separator: ", "), toast: "Certificate Hosts Copied")
                                 } label: {
-                                    Label("Copy Hosts", systemImage: "doc.on.doc")
+                                    Label("Copy Hosts", systemImage: AppSymbol.copy)
                                 }
-                                
+
                                 Button {
                                     copyToClipboard(cert.id, toast: "Certificate ID Copied")
                                 } label: {
-                                    Label("Copy Certificate ID", systemImage: "link")
+                                    Label("Copy Certificate ID", systemImage: AppSymbol.copy)
                                 }
-                                
+
                                 if cert.type.lowercased() != "universal" {
                                     Divider()
-                                    
+
                                     Button(role: .destructive) {
                                         certToDelete = cert
                                         showingDeleteConfirm = true
                                         HapticManager.impact(.medium)
                                     } label: {
-                                        Label("Delete Certificate", systemImage: "trash")
+                                        Label("Delete Certificate", systemImage: AppSymbol.delete)
                                     }
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                                 if cert.type.lowercased() != "universal" {
-                                    Button(role: .destructive) {
+                                    ConfirmDeleteSwipeButton {
                                         certToDelete = cert
                                         showingDeleteConfirm = true
                                         HapticManager.impact(.medium)
-                                    } label: {
-                                        Label("Delete", systemImage: "trash")
                                     }
-                                    .tint(.red)
                                 }
                             }
                     }
@@ -84,7 +136,7 @@ struct EdgeCertificatesView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
         .searchable(
             text: $searchText,
             placement: .navigationBarDrawer(displayMode: .always),
@@ -94,12 +146,9 @@ struct EdgeCertificatesView: View {
             isLoading: !viewModel.hasFetchedData && viewModel.isLoading,
             loadingMessage: "Loading Certificates…",
             error: viewModel.certificates.isEmpty ? viewModel.errorMessage : nil,
-            isEmpty: viewModel.hasFetchedData && viewModel.certificates.isEmpty,
-            empty: .init(
-                title: "No Edge Certificates",
-                systemImage: "lock.shield",
-                description: "No Edge Certificates found."
-            ),
+            // No full-screen empty state: it would cover the Universal SSL switch,
+            // upload and Origin Certificates rows above the (empty) list.
+            isEmpty: false,
             searchQuery: (viewModel.hasFetchedData && displayedCertificates.isEmpty && !searchText.isEmpty) ? searchText : nil,
             onRetry: {
                 Task { await viewModel.fetchCertificates(zoneId: zoneId) }
@@ -108,15 +157,19 @@ struct EdgeCertificatesView: View {
         .refreshable {
             await viewModel.fetchCertificates(zoneId: zoneId)
         }
+        .sheet(isPresented: $showingUploadSheet) {
+            CustomCertificateUploadSheet(zoneId: zoneId, viewModel: viewModel)
+        }
         .navigationTitle("Edge Certificates")
         .navigationBarTitleDisplayMode(.inline)
         .confirmationDialog("Delete Certificate", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
             if let cert = certToDelete {
                 Button("Delete Certificate", role: .destructive) {
                     Task {
-                        await viewModel.deleteCertificate(zoneId: zoneId, cert: cert)
-                        ToastManager.shared.showSuccess("Certificate Deleted", icon: "trash.fill")
-                        HapticManager.notification(.success)
+                        if await viewModel.succeeded({ await viewModel.deleteCertificate(zoneId: zoneId, cert: cert) }) {
+                            ToastManager.shared.showSuccess("Certificate Deleted")
+                            HapticManager.notification(.success)
+                        }
                         certToDelete = nil
                     }
                 }
@@ -141,110 +194,60 @@ struct EdgeCertificatesView: View {
 
 struct EdgeCertificateCardView: View {
     let certificate: EdgeCertificateModel
-    
+
     var iconName: String {
         switch certificate.type.lowercased() {
-        case "universal": return "globe"
-        case "advanced": return "star.fill"
-        case "custom": return "person.badge.key"
-        default: return "seal.fill"
+        case "universal": return AppSymbol.domain
+        case "advanced": return AppSymbol.primary
+        case "custom": return AppSymbol.personKey
+        default: return AppSymbol.seal
         }
     }
-    
-    var iconColor: Color {
-        switch certificate.type.lowercased() {
-        case "universal": return .blue
-        case "advanced": return .purple
-        case "custom": return .orange
-        default: return .gray
+
+    private var statusTone: BadgeTone {
+        switch certificate.status.lowercased() {
+        case "active": return .success
+        case "pending", "pending_validation", "pending_issuance": return .warning
+        case "expired", "revoked", "deleted": return .error
+        default: return .neutral
         }
     }
-    
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                ListRowIcon(icon: iconName, color: iconColor)
-                
-                Text(certificate.type.capitalized)
-                    .font(.body.weight(.medium))
-                
-                Spacer()
-                
-                let isActive = certificate.status.lowercased() == "active"
-                Text(certificate.status.capitalized)
-                    .font(.caption2.weight(.medium))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background((isActive ? Color.green : Color.secondary).opacity(0.14))
-                    .foregroundStyle(isActive ? Color.green : Color.secondary)
-                    .clipShape(Capsule())
+        VStack(alignment: .leading, spacing: LayoutSpacing.grid) {
+            IconListRow(
+                title: APIValueLabel.text(certificate.type),
+                systemImage: iconName
+            ) {
+                CapsuleBadge(
+                    text: APIValueLabel.text(certificate.status),
+                    tone: statusTone,
+                    systemImage: statusTone.statusSymbol
+                )
             }
-            
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .top) {
-                    Text("Hosts")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 70, alignment: .leading)
-                    
-                    VStack(alignment: .leading, spacing: 2) {
-                        ForEach(certificate.hosts, id: \.self) { host in
-                            Text(host)
-                                .font(.subheadline.weight(.medium))
-                        }
-                    }
-                }
-                
-                HStack {
-                    Text("Issuer")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 70, alignment: .leading)
-                    Text(certificate.issuer)
-                        .font(.subheadline)
-                }
-                
-                HStack {
-                    Text("Signature")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .frame(width: 70, alignment: .leading)
-                    Text(certificate.signature)
-                        .font(.subheadline.monospacedDigit())
-                }
-                    
-                HStack {
-                    Text(certificate.id)
-                        .font(.caption2.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    
-                    Spacer()
-                    
-                    expiryDateView(for: certificate.expiresOn)
-                }
+
+            Divider()
+
+            // Full card width (not indented under the header icon) so the label and
+            // value columns have room for long hosts and IDs on a small iPhone.
+            VStack(spacing: LayoutSpacing.grid) {
+                CertificateHostsRows(label: "Hosts", hosts: certificate.hosts)
+                CertificateDetailRow(label: "Issuer", text: certificate.issuer)
+                CertificateDetailRow(label: "Signature", text: certificate.signature, isTechnical: true)
+                CertificateDetailRow(
+                    label: "Certificate ID",
+                    text: certificate.id,
+                    isTechnical: true,
+                    truncatesMiddle: true,
+                    copyValue: certificate.id,
+                    copyToast: "Certificate ID Copied"
+                )
+                CertificateExpiryRow(
+                    expiryDate: DateFormatters.parseISO8601(certificate.expiresOn),
+                    rawValue: certificate.expiresOn
+                )
             }
         }
         .padding(.vertical, 2)
-    }
-    
-    @ViewBuilder
-    private func expiryDateView(for dateStr: String) -> some View {
-        if let date = DateFormatters.parseISO8601(dateStr) {
-            if date < Date() {
-                Text("Expired: \(date.displayFormatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            } else {
-                Text("Expires: \(date.displayFormatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-        } else if !dateStr.isEmpty {
-            Text("Expires: \(dateStr)")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
     }
 }

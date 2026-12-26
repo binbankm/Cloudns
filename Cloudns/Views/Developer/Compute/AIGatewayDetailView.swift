@@ -1,89 +1,97 @@
 import SwiftUI
 
 // MARK: - AIGatewayDetailView
+
 // Apple HIG Compliant AI Gateway Endpoint & Code Generator
 
 struct AIGatewayDetailView: View {
     let accountId: String
-    let gateway: AIGateway
-    
+    /// Reloads the gateway list after an edit.
+    var onChanged: (() async -> Void)?
+    /// The values shown; replaced by the saved gateway after an edit (the list's copy is not observed here).
+    @State private var gateway: AIGateway
+
+    init(accountId: String, gateway: AIGateway, onChanged: (() async -> Void)? = nil) {
+        self.accountId = accountId
+        self.onChanged = onChanged
+        _gateway = State(initialValue: gateway)
+    }
+
     @State private var selectedProvider = "openai"
     @State private var selectedCodeLanguage = "curl"
-    
+    @State private var showingEdit = false
+
     let providers: [(id: String, name: String, icon: String)] = [
-        ("openai", "OpenAI", "brain"),
-        ("anthropic", "Anthropic", "character.bubble"),
-        ("workers-ai", "Workers AI", "bolt.fill"),
-        ("huggingface", "Hugging Face", "face.smiling"),
-        ("replicate", "Replicate", "cube.transparent")
+        ("openai", "OpenAI", AppSymbol.ai),
+        ("anthropic", "Anthropic", AppSymbol.ai),
+        ("workers-ai", "Workers AI", AppSymbol.workers),
+        ("huggingface", "Hugging Face", AppSymbol.ai),
+        ("replicate", "Replicate", AppSymbol.ai)
     ]
-    
+
+    private var loggingBadge: HeaderBadge {
+        switch gateway.collectLogs {
+        case true: return HeaderBadge("Logging Enabled", style: .status(.success))
+        case false: return HeaderBadge("Logging Disabled", style: .status(.inactive))
+        case nil: return HeaderBadge("Unknown", style: .neutral)
+        }
+    }
+
     private var universalEndpoint: String {
         "https://gateway.ai.cloudflare.com/v1/\(accountId)/\(gateway.id)/\(selectedProvider)"
     }
-    
+
     var body: some View {
         List {
+            Section {
+                ResourceHeaderCard(
+                    systemImage: AppSymbol.ai,
+                    title: gateway.id,
+                    badges: [loggingBadge]
+                )
+                .cardListRow()
+            }
+
             // MARK: - Overview
+
             Section(header: Text("Gateway Overview")) {
-                LabeledContent("Gateway Slug") {
-                    Text(gateway.id)
-                        .font(.body.monospacedDigit())
-                        .foregroundStyle(.primary)
-                }
-                
-                LabeledContent("Logging") {
-                    Text(gateway.collectLogs == true ? LocalizedStringKey("Enabled") : LocalizedStringKey("Disabled"))
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(gateway.collectLogs == true ? .green : .secondary)
-                }
-                
                 if let created = gateway.createdOn, let date = DateFormatters.parseISO8601(created) {
-                    LabeledContent("Created") {
-                        Text(date.displayFormatted(date: .abbreviated, time: .omitted))
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
+                    LabeledValueRow(
+                        title: "Created",
+                        value: date.displayFormatted(date: .abbreviated, time: .omitted)
+                    )
+                }
+                FeatureLinkRow(title: "Gateway Logs", icon: AppSymbol.auditLogs) {
+                    AIGatewayLogsView(accountId: accountId, gatewayId: gateway.id)
                 }
             }
-            
+
             // MARK: - Universal AI Endpoint Generator
+
             Section(
                 header: Text("Universal AI Endpoint"),
-                footer: Text("Route requests through this endpoint to get caching, rate limiting, and analytics.")
+                footer: FeatureFooter(text: "Route requests through this endpoint to get caching, rate limiting, and analytics.")
             ) {
-                Picker("Provider", selection: $selectedProvider) {
+                Picker(selection: $selectedProvider) {
                     ForEach(providers, id: \.id) { p in
-                        Label(p.name, systemImage: p.icon).tag(p.id)
+                        Text(verbatim: p.name).tag(p.id)
                     }
+                } label: {
+                    FeatureRowLabel(title: "Provider", icon: AppSymbol.ai)
                 }
+                .selectableMenuValue()
                 .onChange(of: selectedProvider) { _ in
                     HapticManager.impact(.light)
                 }
-                
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(universalEndpoint)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-                        .padding(.vertical, 2)
-                    
-                    Button {
-                        copyToClipboard(universalEndpoint, toast: "Base URL Copied")
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.subheadline)
-                            Text("Copy Base URL")
-                        }
-                        .font(.subheadline.weight(.semibold))
-                    }
-                    .buttonStyle(.bordered)
-                }
-                .padding(.vertical, 2)
+
+                ToolCopyValueRow(
+                    value: universalEndpoint, systemImage: AppSymbol.link,
+                    toast: "Base URL Copied", copyMenuTitle: "Copy Base URL"
+                )
             }
-            
+
             // MARK: - Integration Code Examples
+
             Section(header: Text("Quick Integration Snippets")) {
                 Picker("Language", selection: $selectedCodeLanguage) {
                     Text("cURL").tag("curl")
@@ -95,31 +103,36 @@ struct AIGatewayDetailView: View {
                 .onChange(of: selectedCodeLanguage) { _ in
                     HapticManager.impact(.light)
                 }
-                
-                VStack(alignment: .leading, spacing: 6) {
-                    ScrollView(.horizontal) {
-                        Text(verbatim: codeSnippet)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.primary)
-                            .padding(.vertical, 2)
-                    }
-                    .scrollIndicators(.hidden)
-                    
-                    Button {
-                        copyToClipboard(codeSnippet, toast: "Code Snippet Copied")
-                    } label: {
-                        Label("Copy Code", systemImage: "doc.on.doc")
-                            .font(.caption.weight(.semibold))
-                    }
+
+                ScrollView(.horizontal) {
+                    Text(verbatim: codeSnippet)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
+                        .padding(.vertical, 2)
                 }
-                .padding(.vertical, 2)
+                .scrollIndicators(.hidden)
+
+                FeatureButtonRow(title: "Copy Code", icon: AppSymbol.copy, trailing: { EmptyView() }) {
+                    copyToClipboard(codeSnippet, toast: "Code Snippet Copied")
+                }
             }
         }
         .listStyle(.insetGrouped)
         .navigationTitle(gateway.id)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Edit") { showingEdit = true }
+            }
+        }
+        .sheet(isPresented: $showingEdit) {
+            AIGatewayEditSheet(accountId: accountId, gatewayId: gateway.id, onSaved: onChanged) { saved in
+                gateway = saved
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
     }
-    
+
     private var codeSnippet: String {
         if selectedProvider == "openai" {
             switch selectedCodeLanguage {
@@ -165,17 +178,66 @@ struct AIGatewayDetailView: View {
                 """
             default: return ""
             }
+        } else if selectedProvider == "anthropic" {
+            switch selectedCodeLanguage {
+            case "python":
+                return """
+                from anthropic import Anthropic
+
+                client = Anthropic(
+                    base_url="\(universalEndpoint)",
+                    api_key=os.environ["ANTHROPIC_API_KEY"],
+                )
+
+                message = client.messages.create(
+                    model="claude-3-5-sonnet-20241022",
+                    max_tokens=1024,
+                    messages=[{"role": "user", "content": "Hello via Gateway!"}],
+                )
+                print(message.content)
+                """
+            case "node":
+                return """
+                import Anthropic from "@anthropic-ai/sdk";
+
+                const anthropic = new Anthropic({
+                  baseURL: "\(universalEndpoint)",
+                  apiKey: process.env.ANTHROPIC_API_KEY,
+                });
+
+                const message = await anthropic.messages.create({
+                  model: "claude-3-5-sonnet-20241022",
+                  max_tokens: 1024,
+                  messages: [{ role: "user", content: "Hello via Gateway!" }],
+                });
+                console.log(message.content);
+                """
+            default:
+                return """
+                curl \(universalEndpoint)/v1/messages \\
+                  -H "Content-Type: application/json" \\
+                  -H "x-api-key: $ANTHROPIC_API_KEY" \\
+                  -H "anthropic-version: 2023-06-01" \\
+                  -d '{
+                    "model": "claude-3-5-sonnet-20241022",
+                    "max_tokens": 1024,
+                    "messages": [{"role": "user", "content": "Hello via Gateway!"}]
+                  }'
+                """
+            }
         } else {
+            // Other providers have their own paths/payloads; only show the gateway
+            // base URL instead of dressing another provider's request up as theirs.
             return """
-            curl \(universalEndpoint)/v1/messages \\
+            # Base URL for this provider through AI Gateway:
+            # \(universalEndpoint)
+            #
+            # Append the provider's API path and use its usual
+            # authentication header and request body.
+            curl \(universalEndpoint)/<provider-path> \\
               -H "Content-Type: application/json" \\
-              -H "x-api-key: $ANTHROPIC_API_KEY" \\
-              -H "anthropic-version: 2023-06-01" \\
-              -d '{
-                "model": "claude-3-5-sonnet-20241022",
-                "max_tokens": 1024,
-                "messages": [{"role": "user", "content": "Hello via Gateway!"}]
-              }'
+              -H "Authorization: Bearer $PROVIDER_API_KEY" \\
+              -d '<provider-request-body>'
             """
         }
     }

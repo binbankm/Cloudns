@@ -1,0 +1,190 @@
+name: Cloudns v2 CI
+on:
+  push:
+    branches: [feat/cloudns-v2]
+  workflow_dispatch:
+jobs:
+  build-test:
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.5
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.5.app
+          xcodebuild -version
+      - name: Install pinned SwiftLint 0.65.1 + SwiftFormat 0.64.8
+        run: |
+          mkdir -p reports tools
+          curl -sSL -o tools/swiftlint.zip https://github.com/realm/SwiftLint/releases/download/0.65.1/portable_swiftlint.zip
+          curl -sSL -o tools/swiftformat.zip https://github.com/nicklockwood/SwiftFormat/releases/download/0.64.8/swiftformat.zip
+          unzip -o -q tools/swiftlint.zip -d tools/sl && unzip -o -q tools/swiftformat.zip -d tools/sf
+          chmod +x tools/sl/swiftlint tools/sf/swiftformat
+          tools/sl/swiftlint version && tools/sf/swiftformat --version
+      - name: SwiftFormat (format must match .swiftformat)
+        run: |
+          set +e
+          tools/sf/swiftformat --lint --config .swiftformat Cloudns CloudnsWidgets CloudnsTests CloudnsUITests > reports/swiftformat.txt 2>&1
+          status=$?
+          set -e
+          grep -E "error:|warning:" reports/swiftformat.txt | head -60 || true
+          tail -3 reports/swiftformat.txt
+          exit $status
+      - name: SwiftLint (no new violations; legacy ones tracked in .swiftlint-baseline.json)
+        run: |
+          set +e
+          # Full count with every rule on, recorded for the report (does not fail the build).
+          tools/sl/swiftlint lint --quiet --strict --config .swiftlint.yml --reporter json > reports/swiftlint-all.json 2>/dev/null
+          python3 -c "import json;d=json.load(open('reports/swiftlint-all.json'));print('all violations (incl. legacy baseline):',len(d))" | tee reports/swiftlint-summary.txt
+          # Gate: anything not in the baseline fails.
+          tools/sl/swiftlint lint --strict --config .swiftlint.yml --baseline .swiftlint-baseline.json --reporter emoji > reports/swiftlint.txt 2>&1
+          status=$?
+          set -e
+          echo "new violations: $(grep -c -E '^(⚠️|⛔️)' reports/swiftlint.txt || true)" | tee -a reports/swiftlint-summary.txt
+          grep -B1 -E '^(⚠️|⛔️)' reports/swiftlint.txt || true
+          exit $status
+      - name: Build (unsigned, Release, iphoneos)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project Cloudns.xcodeproj -scheme Cloudns -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            > reports/build.log 2>&1 || true
+          grep -E "error:" reports/build.log | sort -u | head -80 || true
+          grep -q "BUILD SUCCEEDED" reports/build.log
+      - name: Package IPA
+        run: |
+          APP=$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name "*.app" | head -1)
+          ls "$APP/PlugIns"
+          # Ad-hoc sign with the entitlements: an unsigned build carries none, so on-device signers
+          # (SideKite etc.) had no App Group to register and the widget could not see the app's data.
+          # Extension first, then the app that contains it.
+          codesign --force --sign - --entitlements CloudnsWidgets/CloudnsWidgets.entitlements "$APP/PlugIns/CloudnsWidgets.appex"
+          codesign --force --sign - --entitlements Cloudns/Cloudns.entitlements "$APP"
+          for target in "$APP/PlugIns/CloudnsWidgets.appex" "$APP"; do
+            codesign -d --entitlements - "$target" 2>/dev/null | tee /dev/stderr | grep -q "group.com.lbyan.Cloudns"
+          done
+          # The domain picker needs the extension's App Intents metadata; fail if packaging dropped it.
+          grep -q SelectZoneIntent "$APP/PlugIns/CloudnsWidgets.appex/Metadata.appintents/extract.actionsdata"
+          # Background refresh of the widget snapshots is allowed by Info.plist, not by an entitlement.
+          plutil -p "$APP/Info.plist" | grep -q "cloudns.widget-refresh"
+          mkdir Payload && cp -R "$APP" Payload/
+          zip -qry Cloudns-v2-unsigned.ipa Payload
+          ls -lh Cloudns-v2-unsigned.ipa
+      - name: Pick simulator
+        id: sim
+        run: |
+          xcrun simctl list devices available | tee reports/simulators.txt
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import sys,json;d=json.load(sys.stdin)['devices'];c=[(k,x) for k,v in d.items() if 'iOS' in k for x in v if x['name'].startswith('iPhone')];c.sort(key=lambda t:t[0]);print(c[-1][1]['udid'])")
+          echo "udid=$UDID" >> $GITHUB_OUTPUT
+          echo "Using $UDID"
+      - name: Unit tests (CloudnsTests)
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project Cloudns.xcodeproj -scheme Cloudns \
+            -destination "id=${{ steps.sim.outputs.udid }}" \
+            -only-testing:CloudnsTests -derivedDataPath build-test \
+            -resultBundlePath reports/tests.xcresult \
+            CODE_SIGNING_ALLOWED=NO \
+            > reports/test.log 2>&1 || true
+          grep -E "error:|Test Case .* failed|Executed [0-9]+ tests" reports/test.log | tail -40 || true
+          grep -q "TEST SUCCEEDED" reports/test.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cloudns-v2
+          path: |
+            Cloudns-v2-unsigned.ipa
+            reports/build.log
+            reports/test.log
+            reports/swiftlint.txt
+            reports/swiftlint-all.json
+            reports/swiftlint-summary.txt
+            reports/swiftformat.txt
+            reports/simulators.txt
+          retention-days: 30
+  screenshots:
+    # One pass per job, run in parallel: a pass is about 15 minutes (9 UI tests, about 60 pages),
+    # so six passes in one job took over 90 minutes. iPad is captured in light mode only.
+    name: screenshots (${{ matrix.device }}-${{ matrix.theme }}-${{ matrix.accent }})
+    # Only after build-test passes, so a failing commit doesn't hold five macOS runners for 45 minutes.
+    needs: build-test
+    # Only on manual runs or commits whose message contains "[截图]": the five jobs take every macOS
+    # runner for about 20 minutes, which held the next commit's build-test in the queue.
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[截图]')
+    runs-on: macos-26
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { device: iphone, theme: light, accent: orange }
+          - { device: iphone, theme: dark, accent: orange }
+          - { device: iphone, theme: light, accent: mint }
+          - { device: iphone, theme: dark, accent: mint }
+          - { device: ipad, theme: light, accent: orange }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26.5
+        run: |
+          sudo xcode-select -s /Applications/Xcode_26.5.app
+          xcodebuild -version
+      - name: Pick simulators
+        id: sim
+        run: |
+          mkdir -p reports screenshots
+          xcrun simctl list devices available -j > reports/simulators.json
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json
+          devices = json.load(open("reports/simulators.json"))["devices"]
+          def pick(preferred, fallback):
+              rows = [(runtime, d) for runtime, items in devices.items() if "iOS" in runtime for d in items]
+              rows.sort(key=lambda t: t[0])
+              for name in preferred:
+                  hits = [d for _, d in rows if d["name"] == name]
+                  if hits:
+                      return hits[-1]["udid"], name
+              hits = [d for _, d in rows if d["name"].startswith(fallback)]
+              return hits[-1]["udid"], hits[-1]["name"]
+          iphone = pick(["iPhone 17 Pro", "iPhone 16 Pro"], "iPhone")
+          ipad = pick(["iPad Pro 13-inch (M5)", "iPad Pro 13-inch (M4)", "iPad Air 13-inch (M3)"], "iPad")
+          print(f"iphone={iphone[0]}")
+          print(f"ipad={ipad[0]}")
+          print(f"names={iphone[1]} / {ipad[1]}")
+          PY
+          cat "$GITHUB_OUTPUT"
+      - name: Build for UI testing (Debug, simulator)
+        run: |
+          set -o pipefail
+          xcodebuild build-for-testing \
+            -project Cloudns.xcodeproj -scheme Cloudns \
+            -destination "id=${{ steps.sim.outputs.iphone }}" \
+            -derivedDataPath build-ui CODE_SIGNING_ALLOWED=NO \
+            > reports/ui-build.log 2>&1 || true
+          grep -E "error:" reports/ui-build.log | sort -u | head -40 || true
+          grep -q "TEST BUILD SUCCEEDED" reports/ui-build.log
+      - name: Capture screenshots
+        timeout-minutes: 35
+        run: |
+          if [ "${{ matrix.device }}" = iphone ]; then UDID="${{ steps.sim.outputs.iphone }}"; else UDID="${{ steps.sim.outputs.ipad }}"; fi
+          TAG="${{ matrix.device }}-${{ matrix.theme }}-${{ matrix.accent }}"
+          TEST_RUNNER_SCREENSHOT_DIR="$PWD/screenshots" TEST_RUNNER_CLOUDNS_THEME="${{ matrix.theme }}" TEST_RUNNER_CLOUDNS_ACCENT="${{ matrix.accent }}" \
+          xcodebuild test-without-building \
+            -project Cloudns.xcodeproj -scheme Cloudns \
+            -destination "id=$UDID" \
+            -only-testing:CloudnsUITests/ScreenshotTests \
+            -derivedDataPath build-ui CODE_SIGNING_ALLOWED=NO \
+            > "reports/ui-$TAG.log" 2>&1 || true
+          grep -E "error:|Test Case .* (passed|failed)|Executed [0-9]+ tests" "reports/ui-$TAG.log" | tail -12 || true
+          ls -1 screenshots | tee "reports/screenshots-$TAG.txt"
+          test "$(ls screenshots | wc -l)" -gt 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Cloudns-v2-screenshots-${{ matrix.device }}-${{ matrix.theme }}-${{ matrix.accent }}
+          path: |
+            screenshots
+            reports
+          retention-days: 30

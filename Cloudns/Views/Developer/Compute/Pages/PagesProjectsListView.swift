@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - PagesProjectsListView (Pure List - No Tags)
+
 // Apple HIG Compliant Cloudflare Pages Overview
 
 struct PagesProjectsListView: View {
@@ -9,14 +10,15 @@ struct PagesProjectsListView: View {
     @State private var showingCreatePagesSheet = false
     @State private var pagesProjectToDelete: PagesProject?
     @State private var showingDeletePagesAlert = false
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: WorkersViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(summary: "Static site hosting & full-stack web apps")
             if !viewModel.filteredPages.isEmpty {
                 Section(header: Text("Pages Projects (\(viewModel.filteredPages.count))")) {
                     ForEach(viewModel.filteredPages) { page in
@@ -30,48 +32,45 @@ struct PagesProjectsListView: View {
                                 Button {
                                     copyToClipboard(sub, toast: "Subdomain Copied")
                                 } label: {
-                                    Label("Copy Subdomain", systemImage: "link")
+                                    Label("Copy Subdomain", systemImage: AppSymbol.copy)
                                 }
                             }
-                            
+
                             Button {
                                 copyToClipboard(page.name, toast: "Project Name Copied")
                             } label: {
-                                Label("Copy Project Name", systemImage: "doc.on.doc")
+                                Label("Copy Project Name", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 HapticManager.impact(.medium)
                                 pagesProjectToDelete = page
                                 showingDeletePagesAlert = true
                             } label: {
-                                Label("Delete Project", systemImage: "trash")
+                                Label("Delete Project", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 pagesProjectToDelete = page
                                 showingDeletePagesAlert = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
                         }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
         .listState(
             isLoading: !viewModel.hasFetchedData && viewModel.isLoading,
             loadingMessage: "Loading Pages Projects…",
             isEmpty: viewModel.hasFetchedData && viewModel.pages.isEmpty,
             emptyTitle: "No Pages Projects Found",
-            emptySystemImage: "macwindow",
+            emptySystemImage: AppSymbol.pages,
             emptyDescription: "You haven't connected or deployed any Cloudflare Pages projects yet.",
             emptyActionTitle: "Create Pages Project",
             emptyAction: { showingCreatePagesSheet = true },
@@ -92,7 +91,7 @@ struct PagesProjectsListView: View {
                 Button {
                     showingCreatePagesSheet = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
                 .accessibilityLabel("Create Pages Project")
                 .keyboardShortcut("n", modifiers: .command)
@@ -103,12 +102,16 @@ struct PagesProjectsListView: View {
                 .presentationDetents([.medium, .large])
                 .presentationDragIndicator(.visible)
         }
-        .confirmationDialog("Delete Pages Project", isPresented: $showingDeletePagesAlert, titleVisibility: .visible, presenting: pagesProjectToDelete) { proj in
+        .confirmationDialog(
+            "Delete Pages Project", isPresented: $showingDeletePagesAlert,
+            titleVisibility: .visible, presenting: pagesProjectToDelete
+        ) { proj in
             Button("Delete '\(proj.name)'", role: .destructive) {
                 Task {
-                    await viewModel.deletePagesProject(name: proj.name)
-                    ToastManager.shared.showSuccess("Pages Project Deleted", icon: "trash.fill")
-                    HapticManager.notification(.success)
+                    if await viewModel.succeeded({ await viewModel.deletePagesProject(name: proj.name) }) {
+                        ToastManager.shared.showSuccess("Pages Project Deleted")
+                        HapticManager.notification(.success)
+                    }
                 }
             }
             Button("Cancel", role: .cancel) {}
@@ -122,40 +125,18 @@ struct PagesProjectsListView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private func pagesRow(_ page: PagesProject) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            ListRowIcon(icon: "macwindow", color: .purple)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(page.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                if let sub = page.subdomain {
-                    Text(sub)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
-            
-            Spacer()
-            
+        IconListRow(
+            title: Text(verbatim: page.name),
+            subtitle: page.subdomain.map { Text(verbatim: $0) },
+            systemImage: AppSymbol.pages
+        ) {
             if let branch = page.productionBranch {
-                HStack(spacing: 3) {
-                    Image(systemName: "arrow.triangle.branch")
-                        .font(.caption2)
-                    Text(branch)
-                        .font(.caption2.weight(.medium))
-                }
-                .foregroundStyle(.blue)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.blue.opacity(0.12)))
+                CapsuleBadge(verbatim: branch, tone: .accent, systemImage: AppSymbol.routing)
             }
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -164,38 +145,31 @@ struct PagesProjectsListView: View {
 struct PagesCreateProjectSheetView: View {
     @ObservedObject var viewModel: WorkersViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var name = ""
     @State private var branch = "main"
     @State private var isCreating = false
     @State private var errorMessage: String?
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Project Name"), footer: Text("Unique project name across your account.")) {
-                    TextField("my-pages-site", text: $name)
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
+                Section {
+                    LabeledFormField(
+                        title: "Project Name", text: $name,
+                        prompt: "my-pages-site", keyboard: .asciiCapable, isTechnical: true
+                    )
+                    LabeledFormField(
+                        title: "Production Branch", text: $branch,
+                        prompt: "main", keyboard: .asciiCapable, isTechnical: true
+                    )
+                } footer: {
+                    FeatureFooter(text: "Unique project name across your account.")
                 }
-                
-                Section(header: Text("Production Branch")) {
-                    TextField("main", text: $branch)
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                }
-                
-                if let err = errorMessage {
-                    Section {
-                        Text(verbatim: err)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissible()
             .navigationTitle("New Pages Project")
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
@@ -213,7 +187,7 @@ struct PagesCreateProjectSheetView: View {
                                     name: name.trimmingCharacters(in: .whitespaces),
                                     branch: branch.trimmingCharacters(in: .whitespaces)
                                 )
-                                ToastManager.shared.showSuccess("Pages Project Created", icon: "macwindow")
+                                ToastManager.shared.showSuccess("Pages Project Created")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {
@@ -223,7 +197,6 @@ struct PagesCreateProjectSheetView: View {
                             isCreating = false
                         }
                     }
-                    .fontWeight(.semibold)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty || isCreating)
                 }
             }

@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 
 // MARK: - QueuesView
+
 // Apple HIG Compliant Cloudflare Queues Message Hub
 
 struct QueuesView: View {
@@ -12,12 +13,12 @@ struct QueuesView: View {
     @State private var queueToPurge: CFQueue?
     @State private var showingDeleteAlert = false
     @State private var showingPurgeAlert = false
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: QueuesViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         queueListContent
             .navigationTitle("Queues")
@@ -27,7 +28,7 @@ struct QueuesView: View {
                     Button {
                         showingCreateSheet = true
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: AppSymbol.add)
                     }
                     .accessibilityLabel("Create Queue")
                 }
@@ -35,29 +36,31 @@ struct QueuesView: View {
             .sheet(isPresented: $showingCreateSheet) {
                 CreateQueueSheetView(viewModel: viewModel)
             }
-            .confirmationDialog("Delete Queue", isPresented: $showingDeleteAlert, titleVisibility: .visible, presenting: queueToDelete) { q in
-                Button("Delete '\(q.queueName)'", role: .destructive) {
+            .confirmationDialog("Delete Queue", isPresented: $showingDeleteAlert, titleVisibility: .visible, presenting: queueToDelete) { queue in
+                Button("Delete '\(queue.queueName)'", role: .destructive) {
                     Task {
-                        await viewModel.deleteQueue(queueId: q.id)
-                        ToastManager.shared.showSuccess("Queue Deleted", icon: "trash.fill")
-                        HapticManager.notification(.success)
+                        if await viewModel.succeeded({ await viewModel.deleteQueue(queueId: queue.id) }) {
+                            ToastManager.shared.showSuccess("Queue Deleted")
+                            HapticManager.notification(.success)
+                        }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { q in
-                Text("Are you sure you want to permanently delete '\(q.queueName)'? Producers and consumers will fail to deliver.")
+            } message: { queue in
+                Text("Are you sure you want to permanently delete '\(queue.queueName)'? Producers and consumers will fail to deliver.")
             }
-            .confirmationDialog("Purge All Messages", isPresented: $showingPurgeAlert, titleVisibility: .visible, presenting: queueToPurge) { q in
-                Button("Purge All Messages in '\(q.queueName)'", role: .destructive) {
+            .confirmationDialog("Purge All Messages", isPresented: $showingPurgeAlert, titleVisibility: .visible, presenting: queueToPurge) { queue in
+                Button("Purge All Messages in '\(queue.queueName)'", role: .destructive) {
                     Task {
-                        await viewModel.purgeQueue(queueId: q.id)
-                        ToastManager.shared.showSuccess("Queue Purged", icon: "xmark.bin.fill")
-                        HapticManager.notification(.success)
+                        if await viewModel.succeeded({ await viewModel.purgeQueue(queueId: queue.id) }) {
+                            ToastManager.shared.showSuccess("Queue Purged")
+                            HapticManager.notification(.success)
+                        }
                     }
                 }
                 Button("Cancel", role: .cancel) {}
-            } message: { q in
-                Text("Are you sure you want to purge all unconsumed messages in '\(q.queueName)'? This action cannot be undone.")
+            } message: { queue in
+                Text("Are you sure you want to purge all unconsumed messages in '\(queue.queueName)'? This action cannot be undone.")
             }
             .refreshable {
                 await viewModel.fetchQueues()
@@ -68,10 +71,11 @@ struct QueuesView: View {
                 }
             }
     }
-    
+
     @ViewBuilder
     private var queueListContent: some View {
         List {
+            FeatureHintSection(summary: "Asynchronous message queue delivery")
             if !viewModel.queues.isEmpty {
                 Section(header: Text("Message Queues (\(viewModel.queues.count))")) {
                     ForEach(viewModel.queues) { queue in
@@ -82,51 +86,48 @@ struct QueuesView: View {
                             Button {
                                 copyToClipboard(queue.queueName, toast: "Queue Name Copied")
                             } label: {
-                                Label("Copy Queue Name", systemImage: "doc.on.doc")
+                                Label("Copy Queue Name", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Button {
                                 copyToClipboard(queue.id, toast: "Queue ID Copied")
                             } label: {
-                                Label("Copy Queue ID", systemImage: "link")
+                                Label("Copy Queue ID", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 queueToPurge = queue
                                 showingPurgeAlert = true
                                 HapticManager.impact(.medium)
                             } label: {
-                                Label("Purge Messages", systemImage: "xmark.bin")
+                                Label("Purge Messages", systemImage: AppSymbol.purge)
                             }
-                            
+
                             Button(role: .destructive) {
                                 queueToDelete = queue
                                 showingDeleteAlert = true
                                 HapticManager.impact(.medium)
                             } label: {
-                                Label("Delete Queue", systemImage: "trash")
+                                Label("Delete Queue", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 queueToDelete = queue
                                 showingDeleteAlert = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
-                            
+
                             Button {
                                 HapticManager.impact(.light)
                                 queueToPurge = queue
                                 showingPurgeAlert = true
                             } label: {
-                                Label("Purge", systemImage: "xmark.bin")
+                                Label("Purge", systemImage: AppSymbol.purge)
                             }
-                            .tint(.orange)
+                            .tint(StatusTone.warning.color)
                         }
                     }
                 }
@@ -138,7 +139,7 @@ struct QueuesView: View {
             loadingMessage: "Loading Message Queues…",
             isEmpty: viewModel.hasFetchedData && viewModel.queues.isEmpty,
             emptyTitle: "No Queues Configured",
-            emptySystemImage: "tray.2.fill",
+            emptySystemImage: AppSymbol.queue,
             emptyDescription: "Cloudflare Queues provides reliable point-to-point asynchronous messaging between Workers.",
             emptyActionTitle: "Create Queue",
             emptyAction: { showingCreateSheet = true },
@@ -146,51 +147,37 @@ struct QueuesView: View {
             retryAction: { Task { await viewModel.fetchQueues() } }
         )
     }
-    
+
     @ViewBuilder
     private func queueRow(_ queue: CFQueue) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: "tray.2.fill", color: .indigo)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(queue.queueName)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                HStack(spacing: 8) {
-                    if let consumers = queue.consumers {
-                        Text("\(consumers.count) Consumers")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                    
-                    if let created = queue.createdOn, let date = DateFormatters.parseISO8601(created) {
-                        Text("• Created \(date.displayFormatted(date: .abbreviated, time: .omitted))")
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            
-            Spacer()
-            
+        IconListRow(
+            title: Text(verbatim: queue.queueName),
+            subtitle: queueSubtitle(queue),
+            systemImage: AppSymbol.queue,
+            isActive: queue.settings?.deliveryPaused != true
+        ) {
             if let producers = queue.producers, !producers.isEmpty {
                 Text("\(producers.count) producers")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.orange)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.orange.opacity(0.12)))
+                    .capsuleBadge(.accent)
             } else {
-                Text("Active")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.green)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.green.opacity(0.12)))
+                // Reflects `settings.delivery_paused` instead of always claiming the queue is active.
+                let paused = queue.settings?.deliveryPaused == true
+                Text(paused ? LocalizedStringKey("Paused") : LocalizedStringKey("Active"))
+                    .capsuleBadge(paused ? .warning : .success)
             }
         }
-        .padding(.vertical, 2)
+    }
+
+    private func queueSubtitle(_ queue: CFQueue) -> Text? {
+        var parts: [Text] = []
+        if let consumers = queue.consumers {
+            parts.append(Text("\(consumers.count) Consumers"))
+        }
+        if let created = queue.createdOn, let date = DateFormatters.parseISO8601(created) {
+            parts.append(Text("• Created \(date.displayFormatted(date: .abbreviated, time: .omitted))"))
+        }
+        guard let first = parts.first else { return nil }
+        return parts.dropFirst().reduce(first) { $0 + Text(verbatim: " ") + $1 }
     }
 }
 
@@ -199,22 +186,23 @@ struct QueuesView: View {
 struct CreateQueueSheetView: View {
     @ObservedObject var viewModel: QueuesViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var queueName = ""
     @State private var isCreating = false
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Queue Name"), footer: Text("Name your queue using alphanumeric characters and dashes (e.g. auth-events-queue).")) {
-                    TextField("my-queue", text: $queueName)
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
+                Section {
+                    LabeledFormField(
+                        title: "Queue Name", text: $queueName,
+                        prompt: "my-queue", keyboard: .asciiCapable, isTechnical: true
+                    )
+                } footer: {
+                    FeatureFooter(text: "Name your queue using alphanumeric characters and dashes (e.g. auth-events-queue).")
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissible()
             .navigationTitle("New Queue")
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
@@ -228,7 +216,7 @@ struct CreateQueueSheetView: View {
                             isCreating = true
                             let success = await viewModel.createQueue(name: queueName.trimmingCharacters(in: .whitespaces))
                             if success {
-                                ToastManager.shared.showSuccess("Queue Created", icon: "tray.2.fill")
+                                ToastManager.shared.showSuccess("Queue Created")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } else {

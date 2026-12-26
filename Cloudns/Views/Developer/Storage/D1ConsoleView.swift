@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - D1ConsoleView
+
 // Apple HIG Compliant Cloudflare D1 Serverless SQL Query Console & Schema Explorer
 
 struct D1ConsoleView: View {
@@ -8,194 +9,142 @@ struct D1ConsoleView: View {
     let database: D1Database
     @StateObject private var viewModel: D1ConsoleViewModel
     @FocusState private var isEditorFocused: Bool
-    
+
     init(accountId: String, database: D1Database) {
         self.accountId = accountId
         self.database = database
         _viewModel = StateObject(wrappedValue: D1ConsoleViewModel(accountId: accountId, database: database))
     }
-    
+
     var body: some View {
         List {
             // MARK: - DB Summary
-            Section("Database Overview") {
-                HStack {
-                    Text("Database Name")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(database.name)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(.primary)
-                }
-                
-                HStack {
-                    Text("UUID")
-                        .font(.body)
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                    Text(database.uuid)
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                .contextMenu {
-                    Button {
-                        copyToClipboard(database.uuid, toast: "Database UUID Copied")
-                    } label: {
-                        Label("Copy UUID", systemImage: "doc.on.doc")
-                    }
-                }
-                
-                if database.fileSize != nil {
-                    HStack {
-                        Text("Storage Size")
-                            .font(.body)
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        Text(database.formattedSize)
-                            .font(.body.monospacedDigit())
-                            .foregroundStyle(.primary)
-                    }
+
+            Section {
+                ResourceHeaderCard(
+                    systemImage: AppSymbol.database,
+                    title: database.name,
+                    subtitle: database.uuid
+                )
+                .cardListRow()
+            }
+
+            if database.fileSize != nil {
+                Section("Database Overview") {
+                    LabeledValueRow(title: "Storage Size", value: database.formattedSize, isTechnical: true)
                 }
             }
-            
+
             // MARK: - Database Tables
+
             Section("Database Tables (\(viewModel.tables.count))") {
                 if viewModel.isLoadingTables && viewModel.tables.isEmpty {
-                    HStack {
-                        Spacer()
-                        ProgressView("Loading Tables…")
-                        Spacer()
+                    ToolLoadingRow(message: "Loading Tables…")
+                } else if viewModel.tables.isEmpty, let err = viewModel.tablesError {
+                    PlanAwareErrorSection.Row(message: err)
+                    FeatureButtonRow(title: "Try Again", icon: AppSymbol.refresh, trailing: { RowChevron() }) {
+                        Task { await viewModel.fetchTables() }
                     }
-                    .padding(.vertical, 8)
                 } else if viewModel.tables.isEmpty {
-                    Text("No tables found. Create a table using SQL below.")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    InlineEmptyRow("No tables found. Create a table using SQL below.")
                 } else {
                     ForEach(viewModel.tables, id: \.self) { tableName in
                         NavigationLink {
                             D1TableView(accountId: accountId, databaseId: database.uuid, tableName: tableName)
                         } label: {
-                            HStack(spacing: 12) {
-                                ListRowIcon(icon: "tablecells", color: .purple)
-                                
-                                Text(tableName)
-                                    .font(.body.monospaced().weight(.medium))
-                                    .foregroundStyle(.primary)
-                                
-                                Spacer()
-                            }
-                            .padding(.vertical, 2)
+                            IconListRow(
+                                title: Text(verbatim: tableName),
+                                systemImage: AppSymbol.table
+                            )
                         }
                         .contextMenu {
                             Button {
                                 copyToClipboard(tableName, toast: "Table Name Copied")
                             } label: {
-                                Label("Copy Table Name", systemImage: "doc.on.doc")
+                                Label("Copy Table Name", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Button {
-                                viewModel.sqlInput = "SELECT * FROM \(tableName) LIMIT 20;"
+                                // Quote the identifier; table names may contain spaces/quotes.
+                                let quoted = "\"" + tableName.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                                viewModel.sqlInput = "SELECT * FROM \(quoted) LIMIT 20;"
                                 HapticManager.selection()
                             } label: {
-                                Label("Query Table", systemImage: "play.circle")
+                                Label("Query Table", systemImage: AppSymbol.resume)
                             }
                         }
                     }
                 }
             }
-            
+
             // MARK: - SQL Query Editor
+
             Section("SQL Query Console") {
-                // Presets
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(viewModel.sqlPresets, id: \.name) { preset in
-                            Button {
-                                HapticManager.impact(.light)
-                                viewModel.sqlInput = preset.sql
-                            } label: {
-                                Text(preset.name)
-                                    .font(.caption2.weight(.medium))
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color(.secondarySystemFill))
-                                    .foregroundStyle(.purple)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
+                // Preset names are localization keys; resolve them so chips stay translated.
+                ToolPresetChips(
+                    presets: viewModel.sqlPresets.map { String(localized: String.LocalizationValue($0.name)) },
+                    selected: viewModel.sqlPresets.first { $0.sql == viewModel.sqlInput }
+                        .map { String(localized: String.LocalizationValue($0.name)) }
+                ) { name in
+                    if let preset = viewModel.sqlPresets.first(
+                        where: { String(localized: String.LocalizationValue($0.name)) == name }
+                    ) {
+                        viewModel.sqlInput = preset.sql
                     }
-                    .padding(.vertical, 2)
                 }
-                .scrollIndicators(.hidden)
-                
+
                 TextEditor(text: $viewModel.sqlInput)
-                    .font(.body.monospaced())
+                    .font(.callout.monospaced())
                     .frame(minHeight: 90)
                     .keyboardType(.asciiCapable)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .focused($isEditorFocused)
-                
-                Button {
+
+                ToolRunButton(
+                    title: "Execute SQL", systemImage: AppSymbol.run,
+                    isRunning: viewModel.isExecuting,
+                    isDisabled: viewModel.sqlInput.isEmpty
+                ) {
                     isEditorFocused = false
-                    HapticManager.impact(.medium)
                     Task {
                         await viewModel.runQuery()
                         if viewModel.queryResult != nil {
-                            ToastManager.shared.showSuccess("Query Executed", icon: "checkmark.circle.fill")
+                            ToastManager.shared.showSuccess("Query Executed")
                             HapticManager.notification(.success)
                         } else if viewModel.errorMessage != nil {
                             ToastManager.shared.showError("Query Failed")
                             HapticManager.notification(.error)
                         }
                     }
-                } label: {
-                    HStack {
-                        Spacer()
-                        if viewModel.isExecuting {
-                            ProgressView()
-                                .padding(.trailing, 6)
-                        } else {
-                            Image(systemName: "play.fill")
-                        }
-                        Text("Execute SQL")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.purple)
-                        Spacer()
-                    }
                 }
-                .disabled(viewModel.sqlInput.isEmpty || viewModel.isExecuting)
             }
-            
+
             // MARK: - Results
+
             if let result = viewModel.queryResult {
                 Section {
                     if result.rows.isEmpty {
-                        Text("Query executed successfully. 0 rows returned.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        InlineEmptyRow("Query executed successfully. 0 rows returned.")
                     } else {
                         ForEach(Array(result.rows.enumerated()), id: \.offset) { _, row in
-                            VStack(alignment: .leading, spacing: 6) {
+                            VStack(alignment: .leading, spacing: LayoutSpacing.textStack) {
                                 ForEach(result.columns, id: \.self) { col in
-                                    HStack(alignment: .top) {
-                                        Text(col)
-                                            .font(.caption2.monospacedDigit())
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 80, alignment: .leading)
-                                        
-                                        Text(row[col] ?? "null")
+                                    HStack(alignment: .top, spacing: LayoutSpacing.grid) {
+                                        Text(verbatim: col)
                                             .font(.caption.monospaced())
+                                            .foregroundStyle(.secondary)
+                                            .frame(width: 110, alignment: .leading)
+
+                                        Text(verbatim: row[col] ?? "null")
+                                            .font(.callout.monospaced())
                                             .foregroundStyle(row[col] == nil ? .secondary : .primary)
-                                        
-                                        Spacer()
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .textSelection(.enabled)
                                     }
                                 }
                             }
-                            .padding(.vertical, 6)
+                            .padding(.vertical, LayoutSpacing.textStack)
                         }
                     }
                 } header: {
@@ -203,27 +152,15 @@ struct D1ConsoleView: View {
                         Text("Query Results (\(result.rows.count) rows)")
                         Spacer()
                         Text("\(result.durationMs.formatted(.number.precision(.fractionLength(1)))) ms")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.green)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.green.opacity(0.12)))
+                            .capsuleBadge(.neutral)
                     }
                 }
             } else if let error = viewModel.errorMessage {
-                Section {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(verbatim: error)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                    }
-                }
+                PlanAwareErrorSection(message: error)
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
         .refreshable {
             await viewModel.fetchTables()
         }

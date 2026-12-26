@@ -2,16 +2,19 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 // MARK: - DNSRecordsView
+
 // Apple HIG Compliant DNS Record Management (iOS 16.0+)
 
 struct DNSRecordsView: View {
+    @Environment(\.themeAccent) private var themeAccent
     let zoneId: String
     let zoneName: String
-    
+
     @StateObject private var viewModel: DNSRecordsViewModel
+    @ObservedObject private var planStore = ZonePlanStore.shared
     @State private var showingForm = false
     @State private var recordToEdit: DNSRecord?
-    
+
     // Export / Import / Presets states
     @State private var showingExportSheet = false
     @State private var showingImporter = false
@@ -20,23 +23,32 @@ struct DNSRecordsView: View {
     @State private var recordToDelete: DNSRecord?
     @State private var showingSingleDeleteDialog = false
     @State private var showingBatchDeleteDialog = false
-    
+
     @Environment(\.editMode) private var editMode
-    
+
     init(zoneId: String, zoneName: String) {
         self.zoneId = zoneId
         self.zoneName = zoneName
         _viewModel = StateObject(wrappedValue: DNSRecordsViewModel(zoneId: zoneId))
     }
-    
+
+    /// DNS record quota: Free 1,000 (zones created before 2024-09-01) or 200, Pro/Business 3,500,
+    /// Enterprise account-based (unknown here). Uses the server-side total count.
+    private var quota: QuotaUsage {
+        let tier = planStore.tier(for: zoneId)
+        let created = planStore.zone(for: zoneId)?.createdOn
+        return QuotaUsage(used: viewModel.totalCount, limit: CloudflareFeatureCatalog.dnsRecordQuota(tier: tier, zoneCreatedOn: created))
+    }
+
     var displayRecords: [DNSRecord] {
         viewModel.filteredRecords
     }
-    
+
     var body: some View {
         recordsList
             .listStyle(.insetGrouped)
-            .scrollDismissesKeyboard(.interactively)
+            .compactListTopMargin()
+            .keyboardDismissible()
             .searchable(
                 text: $viewModel.searchQuery,
                 placement: .navigationBarDrawer(displayMode: .always),
@@ -80,7 +92,7 @@ struct DNSRecordsView: View {
                 isEmpty: viewModel.hasFetchedData && viewModel.records.isEmpty,
                 empty: .init(
                     title: "No DNS Records",
-                    systemImage: "list.bullet.rectangle",
+                    systemImage: AppSymbol.dnsRecords,
                     description: "No DNS records found in this zone. Add A, CNAME, or MX records to start routing traffic.",
                     actionTitle: "Add Record",
                     action: { showingForm = true }
@@ -89,15 +101,29 @@ struct DNSRecordsView: View {
                 onRetry: { Task { await viewModel.fetchRecords(isRefresh: true) } }
             )
             .task {
+                await planStore.ensureLoaded(zoneId: zoneId)
                 if !viewModel.hasFetchedData {
                     await viewModel.fetchRecords()
                 }
             }
     }
-    
+
     @ViewBuilder
     private var recordsList: some View {
         List(selection: $multiSelection) {
+            PlanRestrictionSection(message: viewModel.errorMessage)
+
+            if viewModel.hasFetchedData && !viewModel.records.isEmpty && viewModel.searchQuery.isEmpty {
+                QuotaSection(usage: quota, tier: planStore.tier(for: zoneId))
+            }
+
+            if displayRecords.isEmpty && !viewModel.records.isEmpty && viewModel.searchQuery.isEmpty {
+                // Filtered to nothing: say so instead of a blank list.
+                Section {
+                    InlineEmptyRow("No DNS Records")
+                }
+            }
+
             if !displayRecords.isEmpty {
                 recordsSections
 
@@ -116,7 +142,7 @@ struct DNSRecordsView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private var bottomBar: some View {
         let isEditing = editMode?.wrappedValue.isEditing ?? false
@@ -127,177 +153,20 @@ struct DNSRecordsView: View {
                 showingBatchDeleteDialog = true
             } label: {
                 Text("Delete Selected (\(selectedCount))")
-                    .foregroundStyle(.red)
+                    .foregroundStyle(StatusTone.error.textColor)
             }
-            .tint(.red)
+            .tint(StatusTone.error.color)
         }
     }
-    
-    // MARK: - Subviews
-    
-    @ViewBuilder
-    private var trailingToolbar: some View {
-        HStack(spacing: 8) {
-            Menu {
-                // SubMenu 1: Filter by Type
-                Menu {
-                    Button {
-                        viewModel.selectedType = "ALL"
-                        HapticManager.selection()
-                    } label: {
-                        if viewModel.selectedType == "ALL" {
-                            Label("All Types", systemImage: "checkmark")
-                        } else {
-                            Text("All Types")
-                        }
-                    }
-                    
-                    Divider()
-                    
-                    ForEach(["A", "AAAA", "CNAME", "TXT", "MX", "NS", "PTR", "SRV", "CAA"], id: \.self) { type in
-                        Button {
-                            viewModel.selectedType = type
-                            HapticManager.selection()
-                        } label: {
-                            if viewModel.selectedType == type {
-                                Label(type, systemImage: "checkmark")
-                            } else {
-                                Text(type)
-                            }
-                        }
-                    }
-                } label: {
-                    Label(
-                        viewModel.selectedType == "ALL" ? LocalizedStringKey("Record Type") : LocalizedStringKey("Type: \(viewModel.selectedType)"),
-                        systemImage: "line.3.horizontal.decrease"
-                    )
-                }
-                
-                // SubMenu 2: Filter by Proxy Status
-                Menu {
-                    Button {
-                        viewModel.selectedProxyStatus = "ALL"
-                        HapticManager.selection()
-                    } label: {
-                        if viewModel.selectedProxyStatus == "ALL" {
-                            Label("All Statuses", systemImage: "checkmark")
-                        } else {
-                            Text("All Statuses")
-                        }
-                    }
-                    
-                    Button {
-                        viewModel.selectedProxyStatus = "PROXIED"
-                        HapticManager.selection()
-                    } label: {
-                        if viewModel.selectedProxyStatus == "PROXIED" {
-                            Label("Proxied (Orange Cloud)", systemImage: "checkmark")
-                        } else {
-                            Text("Proxied (Orange Cloud)")
-                        }
-                    }
-                    
-                    Button {
-                        viewModel.selectedProxyStatus = "DNS_ONLY"
-                        HapticManager.selection()
-                    } label: {
-                        if viewModel.selectedProxyStatus == "DNS_ONLY" {
-                            Label("DNS Only (Grey Cloud)", systemImage: "checkmark")
-                        } else {
-                            Text("DNS Only (Grey Cloud)")
-                        }
-                    }
-                } label: {
-                    Label(
-                        viewModel.selectedProxyStatus == "ALL" ? LocalizedStringKey("Proxy Status") : (viewModel.selectedProxyStatus == "PROXIED" ? LocalizedStringKey("Proxy: Proxied") : LocalizedStringKey("Proxy: DNS Only")),
-                        systemImage: "shield.lefthalf.filled"
-                    )
-                }
-                
-                // SubMenu 3: Sort Records
-                Menu {
-                    Button {
-                        viewModel.sortOption = "name"
-                        HapticManager.selection()
-                    } label: {
-                        if viewModel.sortOption == "name" {
-                            Label("Name (A to Z)", systemImage: "checkmark")
-                        } else {
-                            Text("Name (A to Z)")
-                        }
-                    }
-                    
-                    Button {
-                        viewModel.sortOption = "type"
-                        HapticManager.selection()
-                    } label: {
-                        if viewModel.sortOption == "type" {
-                            Label("Record Type", systemImage: "checkmark")
-                        } else {
-                            Text("Record Type")
-                        }
-                    }
-                } label: {
-                    Label("Sort Records", systemImage: "arrow.up.arrow.down")
-                }
-                
-                if viewModel.isFiltered {
-                    Divider()
-                    
-                    Button(role: .destructive) {
-                        viewModel.resetFilters()
-                        HapticManager.impact(.light)
-                    } label: {
-                        Label("Reset All Filters", systemImage: "arrow.counterclockwise")
-                    }
-                    .tint(.red)
-                }
-                
-                Divider()
-                
-                // Tools & Presets Section
-                Section("Tools") {
-                    Button {
-                        showingPresetsSheet = true
-                    } label: {
-                        Label("DNS Presets", systemImage: "wand.and.stars")
-                    }
-                    
-                    Button {
-                        showingExportSheet = true
-                    } label: {
-                        Label("Export BIND Zone File", systemImage: "square.and.arrow.up")
-                    }
-                    
-                    Button {
-                        showingImporter = true
-                    } label: {
-                        Label("Import BIND Zone File", systemImage: "square.and.arrow.down")
-                    }
-                }
-            } label: {
-                Image(systemName: viewModel.isFiltered ? "line.3.horizontal.decrease.circle.fill" : "ellipsis.circle")
-            }
-            .accessibilityLabel(viewModel.isFiltered ? Text("DNS Options (Filtered)") : Text("DNS Options and Filters"))
-            
-            Button {
-                showingForm = true
-            } label: {
-                Image(systemName: "plus")
-            }
-            .accessibilityLabel("Add DNS Record")
-            .keyboardShortcut("n", modifiers: .command)
-        }
-    }
-    
+
     private var groupedRecordTypes: [String] {
         Array(Set(displayRecords.map(\.type))).sorted()
     }
-    
+
     private func records(for type: String) -> [DNSRecord] {
         displayRecords.filter { $0.type == type }
     }
-    
+
     @ViewBuilder
     private var recordsSections: some View {
         if viewModel.searchQuery.isEmpty {
@@ -317,7 +186,7 @@ struct DNSRecordsView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private func recordRow(_ record: DNSRecord) -> some View {
         Group {
@@ -341,327 +210,263 @@ struct DNSRecordsView: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("dns-record-\(record.id)")
             }
         }
         .contextMenu {
             Button {
                 copyToClipboard(record.content ?? record.name, toast: "Record Content Copied")
             } label: {
-                Label("Copy Content", systemImage: "doc.on.doc")
+                Label("Copy Content", systemImage: AppSymbol.copy)
             }
-            
+
             Button {
                 copyToClipboard(record.name, toast: "Record Name Copied")
             } label: {
-                Label("Copy Name", systemImage: "character.textbox")
+                Label("Copy Name", systemImage: AppSymbol.copy)
             }
-            
+
             if record.proxiable == true {
                 Button {
                     Task { await viewModel.toggleProxy(for: record) }
                 } label: {
                     Label(
                         record.proxied == true ? LocalizedStringKey("Switch to DNS Only") : LocalizedStringKey("Enable Cloudflare Proxy"),
-                        systemImage: record.proxied == true ? "cloud" : "cloud.fill"
+                        systemImage: record.proxied == true ? AppSymbol.dnsOnly : AppSymbol.cloud
                     )
                 }
             }
-            
+
             Button {
                 recordToEdit = record
             } label: {
-                Label("Edit Record", systemImage: "pencil")
+                Label("Edit Record", systemImage: AppSymbol.edit)
             }
-            
+
             Divider()
-            
+
             Button(role: .destructive) {
                 recordToDelete = record
                 showingSingleDeleteDialog = true
             } label: {
-                Label("Delete Record", systemImage: "trash")
+                Label("Delete Record", systemImage: AppSymbol.delete)
             }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-            Button(role: .destructive) {
+            ConfirmDeleteSwipeButton {
                 recordToDelete = record
                 showingSingleDeleteDialog = true
-            } label: {
-                Label("Delete", systemImage: "trash")
             }
-            .tint(.red)
-            
+
             Button {
                 recordToEdit = record
             } label: {
-                Label("Edit", systemImage: "pencil")
+                Label("Edit", systemImage: AppSymbol.edit)
             }
-            .tint(.orange)
+            .tint(themeAccent)
         }
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button {
                 copyToClipboard(record.content ?? record.name, toast: "Record Content Copied")
             } label: {
-                Label("Copy", systemImage: "doc.on.doc")
+                Label("Copy", systemImage: AppSymbol.copy)
             }
-            .tint(.blue)
+            .tint(themeAccent)
         }
     }
 }
 
-// MARK: - DNSRecordRowView
+extension DNSRecordsView {
+    // MARK: - Subviews
 
-struct DNSRecordRowView: View {
-    let record: DNSRecord
-    var onToggleProxy: (() -> Void)?
-    
-    private var recordTypeColor: Color {
-        switch record.type.uppercased() {
-        case "A", "AAAA": return .blue
-        case "CNAME": return .green
-        case "TXT": return .purple
-        case "MX": return .orange
-        case "NS", "CAA", "SRV": return .teal
-        default: return .indigo
+    /// Every record type the form can create, plus any other type already in the zone.
+    private var filterableTypes: [String] {
+        let known = ["A", "AAAA", "CNAME", "HTTPS", "SVCB", "TXT", "MX", "NS", "SRV", "CAA",
+                     "PTR", "CERT", "DNSKEY", "DS", "NAPTR", "SMIMEA", "SSHFP", "TLSA", "URI"]
+        return known + Set(viewModel.records.map(\.type)).subtracting(known).sorted()
+    }
+
+    private var proxyFilterTitle: LocalizedStringKey {
+        switch viewModel.selectedProxyStatus {
+        case "ALL": return "Proxy Status"
+        case "PROXIED": return "Proxy: Proxied"
+        default: return "Proxy: DNS Only"
         }
     }
-    
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .center, spacing: 8) {
-                Text(verbatim: record.type)
-                    .font(.caption.monospacedDigit().weight(.bold))
-                    .frame(width: 48)
-                    .padding(.vertical, 3)
-                    .background(recordTypeColor.opacity(0.14))
-                    .foregroundStyle(recordTypeColor)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                
-                Text(verbatim: record.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                
-                Spacer()
-                
-                if record.proxiable == true {
-                    Button {
-                        HapticManager.selection()
-                        onToggleProxy?()
-                    } label: {
-                        proxyBadge
-                            .frame(minWidth: 44, minHeight: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(record.proxied == true ? Text("Cloudflare Proxy Enabled") : Text("Cloudflare Proxy Disabled"))
-                    .accessibilityHint("Double tap to toggle proxy status between Proxied and DNS Only")
-                } else {
-                    dnsOnlyBadge
-                }
-            }
-            
-            HStack(alignment: .top) {
-                Text(record.content ?? (record.data != nil ? String(localized: "Advanced Record Data") : String(localized: "No content")))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                
-                Spacer()
-                
-                Text(record.ttl == 1 ? LocalizedStringKey("Auto") : "\(record.ttl)s")
-                    .font(.caption)
-                    .foregroundStyle(.tertiary)
-            }
-            
-            if let comment = record.comment, !comment.isEmpty {
-                Text(comment)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .padding(.top, 1)
-            }
-            
-            if let tags = record.tags, !tags.isEmpty {
-                HStack(spacing: 4) {
-                    ForEach(tags, id: \.self) { tag in
-                        Text("#\(tag)")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.purple)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.purple.opacity(0.1))
-                            .clipShape(Capsule())
-                    }
-                }
-                .padding(.top, 1)
-            }
-        }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
-    }
-    
+
     @ViewBuilder
-    private var proxyBadge: some View {
-        if record.proxied == true {
-            HStack(spacing: 4) {
-                Image(systemName: "cloud.fill")
-                    .font(.caption2)
-                Text("Proxied")
-                    .font(.caption2.weight(.medium))
-            }
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(Color.orange.opacity(0.14))
-            .foregroundStyle(.orange)
-            .clipShape(Capsule())
-        } else {
-            dnsOnlyBadge
-        }
-    }
-    
-    private var dnsOnlyBadge: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "cloud")
-                .font(.caption2)
-            Text("DNS Only")
-                .font(.caption2.weight(.medium))
-        }
-        .padding(.horizontal, 7)
-        .padding(.vertical, 3)
-        .background(Color.secondary.opacity(0.12))
-        .foregroundStyle(.secondary)
-        .clipShape(Capsule())
-    }
-}
+    private var trailingToolbar: some View {
+        HStack(spacing: 8) {
+            Menu {
+                // SubMenu 1: Filter by Type
+                Menu {
+                    Button {
+                        viewModel.selectedType = "ALL"
+                        HapticManager.selection()
+                    } label: {
+                        if viewModel.selectedType == "ALL" {
+                            Label("All Types", systemImage: AppSymbol.select)
+                        } else {
+                            Text("All Types")
+                        }
+                    }
 
-// MARK: - Modifiers
+                    Divider()
 
-private struct DNSRecordsSheetsModifier: ViewModifier {
-    let zoneName: String
-    let zoneId: String
-    @Binding var showingExportSheet: Bool
-    @Binding var showingPresetsSheet: Bool
-    @Binding var showingImporter: Bool
-    @Binding var showingForm: Bool
-    @Binding var recordToEdit: DNSRecord?
-    @ObservedObject var viewModel: DNSRecordsViewModel
-
-    func body(content: Content) -> some View {
-        content
-            .sheet(isPresented: $showingExportSheet) {
-                DNSExportSheetView(
-                    zoneName: zoneName,
-                    zoneId: zoneId,
-                    records: viewModel.records,
-                    viewModel: viewModel
-                )
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-            }
-            .sheet(isPresented: $showingPresetsSheet) {
-                DNSPresetsSheetView(
-                    zoneName: zoneName,
-                    zoneId: zoneId,
-                    viewModel: viewModel
-                )
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-            }
-            .fileImporter(
-                isPresented: $showingImporter,
-                allowedContentTypes: [.plainText, UTType(filenameExtension: "txt") ?? .plainText, UTType(filenameExtension: "zone") ?? .plainText],
-                allowsMultipleSelection: false
-            ) { result in
-                handleImportResult(result)
-            }
-            .sheet(isPresented: $showingForm) {
-                DNSRecordFormView(viewModel: viewModel)
-            }
-            .sheet(item: $recordToEdit) { record in
-                DNSRecordFormView(viewModel: viewModel, existingRecord: record)
-            }
-    }
-
-    private func handleImportResult(_ result: Result<[URL], Error>) {
-        switch result {
-        case .success(let urls):
-            guard let url = urls.first else { return }
-            guard url.startAccessingSecurityScopedResource() else {
-                ToastManager.shared.showError("Access Denied")
-                return
-            }
-            Task {
-                defer { url.stopAccessingSecurityScopedResource() }
-                do {
-                    try await viewModel.importRecords(fileURL: url)
-                    ToastManager.shared.showSuccess("Records Imported Successfully", icon: "square.and.arrow.down.fill")
-                } catch {
-                    ToastManager.shared.showError("Import Failed")
+                    ForEach(filterableTypes, id: \.self) { type in
+                        Button {
+                            viewModel.selectedType = type
+                            HapticManager.selection()
+                        } label: {
+                            if viewModel.selectedType == type {
+                                Label {
+                                    Text(verbatim: type)
+                                } icon: {
+                                    Image(systemName: AppSymbol.select)
+                                }
+                            } else {
+                                Text(verbatim: type)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(
+                        viewModel.selectedType == "ALL" ? LocalizedStringKey("Record Type") : LocalizedStringKey("Type: \(viewModel.selectedType)"),
+                        systemImage: AppSymbol.filter
+                    )
                 }
-            }
-        case .failure:
-            ToastManager.shared.showError("Import Failed")
-        }
-    }
-}
 
-private struct DNSRecordsDialogsModifier: ViewModifier {
-    @Binding var showingSingleDeleteDialog: Bool
-    @Binding var showingBatchDeleteDialog: Bool
-    @Binding var recordToDelete: DNSRecord?
-    @Binding var multiSelection: Set<String>
-    var editMode: Binding<EditMode>?
-    @ObservedObject var viewModel: DNSRecordsViewModel
+                // SubMenu 2: Filter by Proxy Status
+                Menu {
+                    Button {
+                        viewModel.selectedProxyStatus = "ALL"
+                        HapticManager.selection()
+                    } label: {
+                        if viewModel.selectedProxyStatus == "ALL" {
+                            Label("All Statuses", systemImage: AppSymbol.select)
+                        } else {
+                            Text("All Statuses")
+                        }
+                    }
 
-    func body(content: Content) -> some View {
-        content
-            .confirmationDialog(
-                "Delete DNS Record",
-                isPresented: $showingSingleDeleteDialog,
-                titleVisibility: .visible
-            ) {
-                if let record = recordToDelete {
-                    Button("Delete \"\(record.name)\"", role: .destructive) {
-                        deleteRecord(record)
+                    Button {
+                        viewModel.selectedProxyStatus = "PROXIED"
+                        HapticManager.selection()
+                    } label: {
+                        if viewModel.selectedProxyStatus == "PROXIED" {
+                            Label("Proxied (Orange Cloud)", systemImage: AppSymbol.select)
+                        } else {
+                            Text("Proxied (Orange Cloud)")
+                        }
+                    }
+
+                    Button {
+                        viewModel.selectedProxyStatus = "DNS_ONLY"
+                        HapticManager.selection()
+                    } label: {
+                        if viewModel.selectedProxyStatus == "DNS_ONLY" {
+                            Label("DNS Only (Grey Cloud)", systemImage: AppSymbol.select)
+                        } else {
+                            Text("DNS Only (Grey Cloud)")
+                        }
+                    }
+                } label: {
+                    Label(
+                        proxyFilterTitle,
+                        systemImage: AppSymbol.cloud
+                    )
+                }
+
+                // SubMenu 3: Sort Records
+                Menu {
+                    Button {
+                        viewModel.sortOption = "name"
+                        HapticManager.selection()
+                    } label: {
+                        if viewModel.sortOption == "name" {
+                            Label("Name (A to Z)", systemImage: AppSymbol.select)
+                        } else {
+                            Text("Name (A to Z)")
+                        }
+                    }
+
+                    Button {
+                        viewModel.sortOption = "type"
+                        HapticManager.selection()
+                    } label: {
+                        if viewModel.sortOption == "type" {
+                            Label("Record Type", systemImage: AppSymbol.select)
+                        } else {
+                            Text("Record Type")
+                        }
+                    }
+                } label: {
+                    Label("Sort Records", systemImage: AppSymbol.upDown)
+                }
+
+                if viewModel.isFiltered {
+                    Divider()
+
+                    Button(role: .destructive) {
+                        viewModel.resetFilters()
+                        HapticManager.impact(.light)
+                    } label: {
+                        Label("Reset All Filters", systemImage: AppSymbol.reset)
+                    }
+                    .tint(StatusTone.error.color)
+                }
+
+                Divider()
+
+                // Multi-select for batch delete (the list's edit mode had no entry point).
+                Button {
+                    withAnimation {
+                        editMode?.wrappedValue = (editMode?.wrappedValue.isEditing ?? false) ? .inactive : .active
+                    }
+                    if editMode?.wrappedValue.isEditing != true { multiSelection.removeAll() }
+                } label: {
+                    Label(
+                        (editMode?.wrappedValue.isEditing ?? false) ? LocalizedStringKey("Done") : LocalizedStringKey("Edit"),
+                        systemImage: AppSymbol.select
+                    )
+                }
+
+                Divider()
+
+                // Tools & Presets Section
+                Section("Tools") {
+                    Button {
+                        showingPresetsSheet = true
+                    } label: {
+                        Label("DNS Presets", systemImage: AppSymbol.presets)
+                    }
+
+                    Button {
+                        showingExportSheet = true
+                    } label: {
+                        Label("Export BIND Zone File", systemImage: AppSymbol.share)
+                    }
+
+                    Button {
+                        showingImporter = true
+                    } label: {
+                        Label("Import BIND Zone File", systemImage: AppSymbol.importFile)
                     }
                 }
-                Button("Cancel", role: .cancel) {
-                    recordToDelete = nil
-                }
-            } message: {
-                if let record = recordToDelete {
-                    Text("Are you sure you want to delete the \(record.type) record for \(record.name)? Traffic resolving to this record will stop immediately.")
-                }
+            } label: {
+                Image(systemName: viewModel.isFiltered ? AppSymbol.filterActive : AppSymbol.more)
             }
-            .confirmationDialog(
-                "Delete Selected Records",
-                isPresented: $showingBatchDeleteDialog,
-                titleVisibility: .visible
-            ) {
-                Button("Delete \(multiSelection.count) Records", role: .destructive) {
-                    let count = multiSelection.count
-                    viewModel.deleteRecords(withIds: multiSelection)
-                    multiSelection.removeAll()
-                    editMode?.wrappedValue = .inactive
-                    ToastManager.shared.showSuccess("\(count) Records Deleted", icon: "trash.fill")
-                }
-                Button("Cancel", role: .cancel) { }
-            } message: {
-                Text("Are you sure you want to delete \(multiSelection.count) DNS records? This action cannot be undone.")
-            }
-    }
+            .accessibilityLabel(viewModel.isFiltered ? Text("DNS Options (Filtered)") : Text("DNS Options and Filters"))
 
-    private func deleteRecord(_ record: DNSRecord) {
-        Task {
-            do {
-                try await viewModel.deleteRecord(recordId: record.id)
-                ToastManager.shared.showSuccess("DNS Record Deleted", icon: "trash.fill")
-            } catch {
-                ToastManager.shared.showError("Failed to Delete Record")
+            Button {
+                showingForm = true
+            } label: {
+                Image(systemName: AppSymbol.add)
             }
-            recordToDelete = nil
+            .disabled(quota.isFull)
+            .accessibilityLabel("Add DNS Record")
+            .accessibilityIdentifier("dns-add")
+            .keyboardShortcut("n", modifiers: .command)
         }
     }
 }

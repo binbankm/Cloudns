@@ -2,7 +2,10 @@ import Foundation
 
 // MARK: - HTTP & Cache Inspection Models
 
+/// One HTTP response as inspected. Shared by the HTTP tool and the Worker tester; fields a
+/// caller did not measure stay `nil` instead of being estimated.
 public struct HTTPInspectionResult: Equatable, Sendable {
+    /// Final URL after redirects (the requested URL when nothing redirected).
     public let url: String
     public let statusCode: Int
     public let statusText: String
@@ -10,18 +13,16 @@ public struct HTTPInspectionResult: Equatable, Sendable {
     public let cfRay: String?
     public let cfCacheStatus: String?
     public let server: String?
+    /// Whole request duration in milliseconds.
     public let durationMs: Double
-    public let ttfbMs: Double
     public let contentEncoding: String?
     public let contentType: String?
-    public let httpVersion: String
+    /// Negotiated protocol from the connection metrics (`h2`, `h3`, `http/1.1`), when known.
+    public let httpVersion: String?
+    /// The response advertised HTTP/3 in `Alt-Svc`.
     public let isHTTP3Supported: Bool
     public let responseBody: String?
-    
-    public var responseHeaders: [String: String] {
-        headers.reduce(into: [String: String]()) { $0[$1.key] = $1.value }
-    }
-    
+
     public init(
         url: String,
         statusCode: Int,
@@ -31,10 +32,9 @@ public struct HTTPInspectionResult: Equatable, Sendable {
         cfCacheStatus: String? = nil,
         server: String? = nil,
         durationMs: Double,
-        ttfbMs: Double = 0,
         contentEncoding: String? = nil,
         contentType: String? = nil,
-        httpVersion: String = "HTTP/2",
+        httpVersion: String? = nil,
         isHTTP3Supported: Bool = false,
         responseBody: String? = nil
     ) {
@@ -46,7 +46,6 @@ public struct HTTPInspectionResult: Equatable, Sendable {
         self.cfCacheStatus = cfCacheStatus
         self.server = server
         self.durationMs = durationMs
-        self.ttfbMs = ttfbMs > 0 ? ttfbMs : durationMs * 0.75
         self.contentEncoding = contentEncoding
         self.contentType = contentType
         self.httpVersion = httpVersion

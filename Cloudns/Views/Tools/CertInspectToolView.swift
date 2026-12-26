@@ -1,106 +1,82 @@
 import SwiftUI
 
 // MARK: - CertInspectToolView
-// Apple HIG Compliant SSL/TLS Handshake & Chain Inspector
 
+/// SSL/TLS inspector: validity, chain, negotiated cipher and SANs of the certificate a host
+/// actually presents.
 struct CertInspectToolView: View {
-    @StateObject private var viewModel = SSLCertInspectorViewModel()
+    @StateObject private var viewModel = CertInspectViewModel()
     @FocusState private var isFieldFocused: Bool
-    
+
     var body: some View {
         List {
-            // 1. Search / Input Section
+            ToolHeaderSection(
+                tool: .certInspect,
+                detail: "Reads the certificate chain a host presents, with expiry, SANs, and the negotiated TLS parameters."
+            )
             Section {
-                HStack(spacing: 8) {
-                    Image(systemName: "lock.shield.fill")
-                        .foregroundStyle(.green)
-                        .accessibilityHidden(true)
-                    
-                    TextField("example.com or hostname", text: $viewModel.domainInput)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($isFieldFocused)
-                        .font(.body.monospacedDigit())
-                        .submitLabel(.search)
-                        .onSubmit {
-                            performInspect()
-                        }
-                    
-                    if !viewModel.domainInput.isEmpty {
-                        Button {
-                            viewModel.domainInput = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Domain Input")
-                    }
-                }
-                
-                Button {
-                    performInspect()
-                } label: {
-                    HStack(spacing: 6) {
-                        if viewModel.isLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "checkmark.seal.fill")
-                        }
-                        Text(viewModel.isLoading ? LocalizedStringKey("Inspecting Handshake…") : LocalizedStringKey("Inspect SSL/TLS Certificate"))
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-                .disabled(viewModel.domainInput.trimmingCharacters(in: .whitespaces).isEmpty || viewModel.isLoading)
+                ToolQueryField(
+                    prompt: "example.com or hostname",
+                    text: $viewModel.domainInput,
+                    systemImage: AppSymbol.Tool.certificate,
+                    focus: $isFieldFocused,
+                    onSubmit: performInspect
+                )
+                ToolRunButton(
+                    title: "Inspect SSL/TLS Certificate",
+                    runningTitle: "Inspecting Handshake…",
+                    systemImage: AppSymbol.certificate,
+                    isRunning: viewModel.isLoading,
+                    isDisabled: viewModel.domainInput.trimmingCharacters(in: .whitespaces).isEmpty,
+                    action: performInspect
+                )
             } header: {
                 Text("Host / Domain")
-            } footer: {
-                Text("Inspects remote SSL/TLS certificate validity, expiration, intermediate trust chain & cryptographic cipher suites.")
             }
-            
-            if let details = viewModel.certDetails {
-                // 2. Validity Hero Section
+
+            if viewModel.isLoading && viewModel.certDetails == nil {
+                Section {
+                    ToolLoadingRow(message: "Inspecting SSL Certificate…")
+                }
+            } else if let details = viewModel.certDetails {
                 Section("Certificate Validity") {
                     validityRows(details: details)
                 }
-                
-                // 3. Chain Hierarchy Section
-                Section("Certificate Chain Hierarchy (\(details.chainNames.count))") {
-                    chainRows(details: details)
-                }
-                
-                // 4. Crypto Parameters Section
-                Section("Cryptographic Parameters") {
-                    cryptoRows(details: details)
-                }
-                
-                // 5. SANs Domains Section
-                Section("Subject Alternative Names (\(details.sans.count))") {
-                    sansRows(details: details)
-                }
-            } else if let error = viewModel.errorMessage {
-                Section("Error") {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(verbatim: error)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
+                if !details.chainNames.isEmpty {
+                    Section("Certificate Chain Hierarchy (\(details.chainNames.count))") {
+                        chainRows(details: details)
                     }
                 }
+                if hasCryptoRows(details) {
+                    Section("Cryptographic Parameters") {
+                        cryptoRows(details: details)
+                    }
+                }
+                if !details.sans.isEmpty {
+                    Section("Subject Alternative Names (\(details.sans.count))") {
+                        ForEach(details.sans, id: \.self) { san in
+                            ToolCopyValueRow(
+                                value: san,
+                                systemImage: AppSymbol.domain,
+                                toast: "SAN Copied",
+                                copyMenuTitle: "Copy Domain"
+                            )
+                        }
+                    }
+                }
+            } else if let error = viewModel.errorMessage {
+                ToolErrorSection(message: error)
+            } else if !viewModel.isLoading {
+                ToolEmptyHint(text: "Enter a host to check its certificate's expiry, issuer chain and cipher.")
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
-        .listState(
-            isLoading: viewModel.isLoading && viewModel.certDetails == nil,
-            loadingMessage: "Inspecting SSL Certificate…"
-        )
+        .keyboardDismissible()
+        // A certificate belongs to the host it was read from.
+        .onChange(of: viewModel.domainInput) { _ in
+            viewModel.certDetails = nil
+            viewModel.errorMessage = nil
+        }
         .refreshable {
             if !viewModel.domainInput.isEmpty {
                 await viewModel.inspectCert()
@@ -109,171 +85,150 @@ struct CertInspectToolView: View {
         .navigationTitle("SSL Certificate Inspector")
         .navigationBarTitleDisplayMode(.inline)
     }
-    
+
     private func performInspect() {
         isFieldFocused = false
-        HapticManager.impact(.light)
         Task { await viewModel.inspectCert() }
     }
-    
-    // MARK: - 2. Validity Rows
+
+    // MARK: - Validity
+
     @ViewBuilder
     private func validityRows(details: SSLCertDetails) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Validity Status")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                
-                let days = details.validityDaysRemaining ?? 0
-                Text("\(days) Days Remaining")
-                    .font(.title3.weight(.bold).monospacedDigit())
-                    .foregroundStyle(days > 30 ? .green : (days > 7 ? .orange : .red))
+        if let from = details.validFrom, let until = details.validUntil, until > from {
+            ToolMeterRow(
+                title: validityTitle(details: details),
+                subtitle: validitySubtitle(details: details),
+                systemImage: AppSymbol.certificate,
+                tone: validityTone(details: details),
+                progress: validityProgress(from: from, until: until)
+            ) {
+                if details.isCloudflareEdge {
+                    CapsuleBadge("Cloudflare Edge", tone: .accent)
+                }
             }
-            
-            Spacer()
-            
-            Text(details.isCloudflareEdge ? LocalizedStringKey("Cloudflare Universal SSL") : LocalizedStringKey("Origin SSL"))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(details.isCloudflareEdge ? .orange : .blue)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill((details.isCloudflareEdge ? Color.orange : Color.blue).opacity(0.12)))
+        } else {
+            IconListRow(
+                title: validityTitle(details: details),
+                subtitle: validitySubtitle(details: details),
+                systemImage: AppSymbol.certificate,
+                tone: validityTone(details: details)
+            ) {
+                if details.isCloudflareEdge {
+                    CapsuleBadge("Cloudflare Edge", tone: .accent)
+                }
+            }
         }
-        
-        let days = details.validityDaysRemaining ?? 0
-        ProgressView(value: min(1.0, max(0.0, Double(days) / 90.0)))
-            .tint(days > 30 ? .green : .orange)
-        
-        HStack {
-            Text("Valid From")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(details.validFrom ?? "-")
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.primary)
+
+        LabeledValueRow(title: "Host", value: details.host, isTechnical: true)
+
+        if let commonName = details.commonName {
+            LabeledValueRow(title: "Common Name", value: commonName, isTechnical: true)
         }
-        
-        HStack {
-            Text("Valid Until")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(details.validUntil ?? "-")
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.primary)
+        if let issuer = details.issuer {
+            LabeledValueRow(title: "Issuer", value: issuer)
+        }
+        if let validFrom = details.validFrom {
+            LabeledValueRow(
+                title: "Valid From",
+                value: validFrom.displayFormatted(date: .abbreviated, time: .shortened),
+                isTechnical: true
+            )
+        }
+        if let validUntil = details.validUntil {
+            LabeledValueRow(
+                title: "Valid Until",
+                value: validUntil.displayFormatted(date: .abbreviated, time: .shortened),
+                isTechnical: true
+            )
+        }
+        if let serialNumber = details.serialNumber {
+            LabeledValueRow(title: "Serial Number", value: serialNumber, isTechnical: true)
         }
     }
-    
-    // MARK: - 3. Chain Rows
+
+    private func validityTitle(details: SSLCertDetails) -> Text {
+        if details.isExpired {
+            return Text("Expired")
+        }
+        if details.isNotYetValid {
+            return Text("Not Yet Valid")
+        }
+        if let days = details.validityDaysRemaining {
+            return Text("\(days) Days Remaining")
+        }
+        return Text("Validity Unknown")
+    }
+
+    private func validitySubtitle(details: SSLCertDetails) -> Text {
+        if details.isExpired || details.isNotYetValid || details.validityDaysRemaining != nil {
+            return Text("Validity Status")
+        }
+        return Text(verbatim: details.host)
+    }
+
+    private func validityTone(details: SSLCertDetails) -> StatusTone {
+        if details.isExpired || details.isNotYetValid {
+            return .error
+        }
+        guard let days = details.validityDaysRemaining else { return .warning }
+        return days > 30 ? .success : (days > 7 ? .warning : .error)
+    }
+
+    /// Fraction of the validity period still remaining.
+    private func validityProgress(from: Date, until: Date) -> Double {
+        let remaining = until.timeIntervalSinceNow / until.timeIntervalSince(from)
+        return min(1, max(0, remaining))
+    }
+
+    // MARK: - Chain
+
     @ViewBuilder
     private func chainRows(details: SSLCertDetails) -> some View {
         ForEach(Array(details.chainNames.enumerated()), id: \.offset) { index, name in
-            HStack(spacing: 12) {
-                ZStack {
-                    Circle()
-                        .fill((index == 0 ? Color.green : Color.blue).opacity(0.12))
-                        .frame(width: 30, height: 30)
-                    Image(systemName: index == 0 ? "leaf.fill" : (index == details.chainNames.count - 1 ? "lock.shield.fill" : "link"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(index == 0 ? .green : .blue)
-                }
-                
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(name)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    
-                    Text(index == 0 ? LocalizedStringKey("Leaf / Server Certificate") : (index == details.chainNames.count - 1 ? LocalizedStringKey("Root Authority") : LocalizedStringKey("Intermediate CA")))
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                
-                Spacer()
-            }
+            let role = chainRole(index, count: details.chainNames.count)
+            IconListRow(
+                title: Text(verbatim: name),
+                subtitle: Text(role.title),
+                systemImage: role.icon
+            )
             .contextMenu {
                 Button {
                     copyToClipboard(name, toast: "CA Name Copied")
                 } label: {
-                    Label("Copy Certificate Name", systemImage: "doc.on.doc")
+                    Label("Copy Certificate Name", systemImage: AppSymbol.copy)
                 }
             }
         }
     }
-    
-    // MARK: - 4. Crypto Rows
+
+    /// Leaf first. Servers normally present intermediates without the root, so a presented
+    /// certificate is never claimed to be the root authority.
+    private func chainRole(_ index: Int, count: Int) -> (icon: String, title: LocalizedStringKey) {
+        if index == 0 { return (AppSymbol.leaf, "Leaf / Server Certificate") }
+        return (AppSymbol.link, "Intermediate CA")
+    }
+
+    // MARK: - Crypto
+
+    private func hasCryptoRows(_ details: SSLCertDetails) -> Bool {
+        details.protocolNegotiated != nil || details.cipherSuite != nil || details.keyTypeAndBits != nil
+    }
+
     @ViewBuilder
     private func cryptoRows(details: SSLCertDetails) -> some View {
         if let proto = details.protocolNegotiated {
-            cryptoRow(title: "Negotiated Protocol", value: proto, isBadge: true)
+            LabeledContent {
+                CapsuleBadge(verbatim: proto, tone: .accent)
+            } label: {
+                Text("Negotiated Protocol")
+            }
         }
         if let cipher = details.cipherSuite {
-            cryptoRow(title: "Cipher Suite", value: cipher, isMono: true)
+            LabeledValueRow(title: "Cipher Suite", value: cipher, isTechnical: true)
         }
         if let key = details.keyTypeAndBits {
-            cryptoRow(title: "Key Algorithm", value: key)
-        }
-        if let sig = details.signatureAlgorithm {
-            cryptoRow(title: "Signature Hash", value: sig)
-        }
-    }
-    
-    @ViewBuilder
-    private func cryptoRow(title: LocalizedStringKey, value: String, isMono: Bool = false, isBadge: Bool = false) -> some View {
-        HStack {
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            if isBadge {
-                Text(value)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.blue)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.blue.opacity(0.12)))
-            } else {
-                Text(value)
-                    .font(isMono ? .caption.monospaced() : .subheadline)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-            }
-        }
-    }
-    
-    // MARK: - 5. SANs Rows
-    @ViewBuilder
-    private func sansRows(details: SSLCertDetails) -> some View {
-        ForEach(details.sans, id: \.self) { san in
-            HStack {
-                Image(systemName: "globe")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                
-                Text(san)
-                    .font(.subheadline.monospaced())
-                    .foregroundStyle(.primary)
-                
-                Spacer()
-                
-                Button {
-                    copyToClipboard(san, toast: "SAN Copied")
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            .contextMenu {
-                Button {
-                    copyToClipboard(san, toast: "SAN Copied")
-                } label: {
-                    Label("Copy Domain", systemImage: "doc.on.doc")
-                }
-            }
+            LabeledValueRow(title: "Key Algorithm", value: key)
         }
     }
 }

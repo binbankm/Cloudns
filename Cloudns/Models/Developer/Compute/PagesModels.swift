@@ -12,11 +12,24 @@ public struct PagesProject: Codable, Identifiable, Equatable, Hashable, Sendable
     public let buildConfig: PagesBuildConfig?
     public let source: PagesProjectSource?
     public let deploymentConfigs: PagesDeploymentConfigs?
-    
+    /// Most recent deployment of the project (Cloudflare `latest_deployment`).
+    public let latestDeployment: PagesDeployment?
+
+    /// True when the most recent deployment stopped at a failed stage.
+    /// The latest deployment's stage status (`success`, `failure`, `active`, `idle`, `canceled`,
+    /// `skipped`), or `unknown` when Cloudflare returned no deployment. Shown by the Pages widget.
+    public var latestDeploymentStageStatus: String {
+        latestDeployment?.latestStage?.status?.lowercased() ?? "unknown"
+    }
+
+    public var latestDeploymentFailed: Bool {
+        latestDeployment?.latestStage?.status?.lowercased() == "failure"
+    }
+
     public func hash(into hasher: inout Hasher) {
         hasher.combine(id)
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case id, name, subdomain, domains
         case productionBranch = "production_branch"
@@ -24,8 +37,9 @@ public struct PagesProject: Codable, Identifiable, Equatable, Hashable, Sendable
         case buildConfig = "build_config"
         case source
         case deploymentConfigs = "deployment_configs"
+        case latestDeployment = "latest_deployment"
     }
-    
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
@@ -37,9 +51,17 @@ public struct PagesProject: Codable, Identifiable, Equatable, Hashable, Sendable
         self.buildConfig = try container.decodeIfPresent(PagesBuildConfig.self, forKey: .buildConfig)
         self.source = try container.decodeIfPresent(PagesProjectSource.self, forKey: .source)
         self.deploymentConfigs = try container.decodeIfPresent(PagesDeploymentConfigs.self, forKey: .deploymentConfigs)
+        self.latestDeployment = try? container.decodeIfPresent(PagesDeployment.self, forKey: .latestDeployment)
     }
-    
-    public init(id: String, name: String, subdomain: String? = "pages.dev", domains: [String]? = nil, productionBranch: String? = "main") {
+
+    public init(
+        id: String,
+        name: String,
+        subdomain: String? = "pages.dev",
+        domains: [String]? = nil,
+        productionBranch: String? = "main",
+        latestDeployment: PagesDeployment? = nil
+    ) {
         self.id = id
         self.name = name
         self.subdomain = subdomain
@@ -49,8 +71,8 @@ public struct PagesProject: Codable, Identifiable, Equatable, Hashable, Sendable
         self.buildConfig = nil
         self.source = nil
         self.deploymentConfigs = nil
+        self.latestDeployment = latestDeployment
     }
-    
 }
 
 public struct PagesProjectSource: Codable, Equatable, Sendable {
@@ -62,7 +84,7 @@ public struct PagesProjectSourceConfig: Codable, Equatable, Sendable {
     public let repoName: String?
     public let owner: String?
     public let productionBranch: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case repoName = "repo_name"
         case owner
@@ -84,7 +106,7 @@ public struct PagesEnvConfig: Codable, Equatable, Sendable {
     public let r2Buckets: [String: PagesR2Binding]?
     public let aiBindings: [String: PagesAIBinding]?
     public let queueProducers: [String: PagesQueueBinding]?
-    
+
     enum CodingKeys: String, CodingKey {
         case envVars = "env_vars"
         case compatibilityDate = "compatibility_date"
@@ -100,9 +122,9 @@ public struct PagesEnvConfig: Codable, Equatable, Sendable {
 public struct PagesEnvVarValue: Codable, Equatable, Sendable {
     public let value: String?
     public let type: String?
-    
+
     public var isSecret: Bool { type == "secret_text" }
-    
+
     public init(value: String?, type: String? = "plain_text") {
         self.value = value
         self.type = type
@@ -119,6 +141,7 @@ public struct PagesKVBinding: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case namespaceId = "namespace_id"
     }
+
     public init(namespaceId: String?) { self.namespaceId = namespaceId }
 }
 
@@ -132,6 +155,7 @@ public struct PagesAIBinding: Codable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case projectId = "project_id"
     }
+
     public init(projectId: String? = "") { self.projectId = projectId }
 }
 
@@ -146,7 +170,7 @@ public struct PagesBuildConfig: Codable, Equatable, Sendable {
     public let rootDir: String?
     public let webAnalyticsTag: String?
     public let webAnalyticsToken: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case buildCommand = "build_command"
         case destinationDir = "destination_dir"
@@ -163,14 +187,14 @@ public struct PagesDomain: Codable, Identifiable, Equatable, Sendable {
     public let sslStatus: String?
     public let verificationStatus: String?
     public let createdOn: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case name, status
         case sslStatus = "ssl_status"
         case verificationStatus = "verification_status"
         case createdOn = "created_on"
     }
-    
+
     public init(
         name: String,
         status: String? = "active",
@@ -184,7 +208,6 @@ public struct PagesDomain: Codable, Identifiable, Equatable, Sendable {
         self.verificationStatus = verificationStatus
         self.createdOn = createdOn
     }
-    
 }
 
 public struct PagesDeployment: Codable, Identifiable, Equatable, Sendable {
@@ -195,7 +218,7 @@ public struct PagesDeployment: Codable, Identifiable, Equatable, Sendable {
     public let modifiedOn: String?
     public let latestStage: PagesStage?
     public let deploymentTrigger: PagesTrigger?
-    
+
     enum CodingKeys: String, CodingKey {
         case id, url, environment
         case createdOn = "created_on"
@@ -203,7 +226,7 @@ public struct PagesDeployment: Codable, Identifiable, Equatable, Sendable {
         case latestStage = "latest_stage"
         case deploymentTrigger = "deployment_trigger"
     }
-    
+
     public init(
         id: String,
         url: String? = nil,
@@ -221,7 +244,6 @@ public struct PagesDeployment: Codable, Identifiable, Equatable, Sendable {
         self.latestStage = latestStage
         self.deploymentTrigger = deploymentTrigger
     }
-    
 }
 
 public struct PagesDeploymentLog: Codable, Identifiable, Equatable, Sendable {
@@ -240,14 +262,14 @@ public struct PagesStage: Codable, Equatable, Sendable {
     public let status: String?
     public let startedOn: String?
     public let endedOn: String?
-    
+
     public init(name: String? = nil, status: String? = nil, startedOn: String? = nil, endedOn: String? = nil) {
         self.name = name
         self.status = status
         self.startedOn = startedOn
         self.endedOn = endedOn
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case name, status
         case startedOn = "started_on"
@@ -264,7 +286,7 @@ public struct PagesTriggerMetadata: Codable, Equatable, Sendable {
     public let branch: String?
     public let commitHash: String?
     public let commitMessage: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case branch
         case commitHash = "commit_hash"

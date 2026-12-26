@@ -1,80 +1,88 @@
 import SwiftUI
 
 // MARK: - WorkerDeploymentsView
+
 // Apple HIG Compliant Cloudflare Worker Deployment Timeline & Rollback Engine
 
 struct WorkerDeploymentsView: View {
+    @Environment(\.themeAccent) private var themeAccent
     let accountId: String
     let scriptName: String
     @StateObject private var viewModel: WorkerDeploymentsViewModel
     @State private var deploymentToRollback: WorkerDeployment?
     @State private var showingRollbackAlert = false
-    
+
     init(accountId: String, scriptName: String) {
         self.accountId = accountId
         self.scriptName = scriptName
         _viewModel = StateObject(wrappedValue: WorkerDeploymentsViewModel(accountId: accountId, scriptName: scriptName))
     }
-    
+
     var body: some View {
         List {
             if !viewModel.filteredDeployments.isEmpty {
                 Section(
-                    header: Text("Deployments (\(viewModel.deployments.count))"),
-                    footer: Text("Roll back to any previous deployment version to instantly restore your Worker code, routes, and environment configuration.")
+                    header: Text("Deployments (\(viewModel.filteredDeployments.count))"),
+                    footer: FeatureFooter(
+                        text: "Roll back to any previous deployment version to instantly restore your Worker code, routes, and environment configuration."
+                    )
                 ) {
-                    ForEach(Array(viewModel.filteredDeployments.enumerated()), id: \.element.id) { index, dep in
-                        deploymentRow(dep, isLatest: index == 0)
+                    ForEach(viewModel.filteredDeployments) { dep in
+                        // Latest is a property of the full history, not of the search
+                        // results: index 0 of a filtered list mislabels old deployments
+                        // as Active and hides their rollback action.
+                        let isLatest = dep.id == viewModel.deployments.first?.id
+                        deploymentRow(dep, isLatest: isLatest)
                             .contextMenu {
-                                if index != 0 {
+                                if !isLatest {
                                     Button {
                                         HapticManager.impact(.medium)
                                         deploymentToRollback = dep
                                         showingRollbackAlert = true
                                     } label: {
-                                        Label("Rollback to Version #\(dep.number ?? 1)", systemImage: "arrow.counterclockwise")
+                                        Label(rollbackTitle(dep), systemImage: AppSymbol.rollback)
                                     }
                                 }
-                                
+
                                 Button {
                                     copyToClipboard(dep.id, toast: "Deployment ID Copied")
                                 } label: {
-                                    Label("Copy Deployment ID", systemImage: "doc.on.doc")
+                                    Label("Copy Deployment ID", systemImage: AppSymbol.copy)
                                 }
-                                
+
                                 if let author = dep.authorEmail ?? dep.author, !author.isEmpty {
                                     Button {
                                         copyToClipboard(author, toast: "Author Email Copied")
                                     } label: {
-                                        Label("Copy Author Email", systemImage: "envelope")
+                                        Label("Copy Author Email", systemImage: AppSymbol.copy)
                                     }
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                if index != 0 {
+                                if !isLatest {
                                     Button {
                                         HapticManager.impact(.medium)
                                         deploymentToRollback = dep
                                         showingRollbackAlert = true
                                     } label: {
-                                        Label("Rollback", systemImage: "arrow.counterclockwise")
+                                        Label("Rollback", systemImage: AppSymbol.rollback)
                                     }
-                                    .tint(.orange)
+                                    .tint(StatusTone.warning.color)
                                 }
-                                
+
                                 Button {
                                     copyToClipboard(dep.id, toast: "Deployment ID Copied")
                                 } label: {
-                                    Label("Copy ID", systemImage: "doc.on.doc")
+                                    Label("Copy ID", systemImage: AppSymbol.copy)
                                 }
-                                .tint(.blue)
+                                .tint(themeAccent)
                             }
                     }
                 }
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
         .searchable(
             text: $viewModel.searchText,
             placement: .navigationBarDrawer(displayMode: .always),
@@ -91,12 +99,16 @@ struct WorkerDeploymentsView: View {
             titleVisibility: .visible,
             presenting: deploymentToRollback
         ) { dep in
-            Button("Rollback to Version #\(dep.number ?? 1)", role: .destructive) {
+            Button(rollbackTitle(dep), role: .destructive) {
                 HapticManager.impact(.heavy)
                 Task {
                     let success = await viewModel.rollback(deployment: dep)
                     if success {
-                        ToastManager.shared.showSuccess("Rolled back to Version #\(dep.number ?? 1)", icon: "arrow.counterclockwise")
+                        if let number = dep.number {
+                            ToastManager.shared.showSuccess("Rolled back to Version #\(number)")
+                        } else {
+                            ToastManager.shared.showSuccess("Rolled Back to Deployment")
+                        }
                         HapticManager.notification(.success)
                     } else {
                         ToastManager.shared.showError("Failed to Roll Back")
@@ -106,14 +118,18 @@ struct WorkerDeploymentsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: { dep in
-            Text("Are you sure you want to rollback '\(scriptName)' to Version #\(dep.number ?? 1)? Traffic will immediately be routed to this deployment version.")
+            if let number = dep.number {
+                Text("Are you sure you want to rollback '\(scriptName)' to Version #\(number)? Traffic will immediately be routed to this deployment version.")
+            } else {
+                Text("Traffic will immediately be routed to this deployment version.")
+            }
         }
         .listState(
             isLoading: viewModel.isLoading && !viewModel.hasFetchedData,
             loadingMessage: "Loading Deployments…",
             isEmpty: viewModel.hasFetchedData && viewModel.deployments.isEmpty,
             emptyTitle: "No Deployments",
-            emptySystemImage: "clock.arrow.circlepath",
+            emptySystemImage: AppSymbol.history,
             emptyDescription: "No deployment history found for Worker '\(scriptName)'.",
             emptyActionTitle: "Refresh",
             emptyAction: { Task { await viewModel.fetchDeployments() } },
@@ -128,103 +144,65 @@ struct WorkerDeploymentsView: View {
             }
         }
     }
-    
+
     // MARK: - Row Subview
+
     @ViewBuilder
     private func deploymentRow(_ dep: WorkerDeployment, isLatest: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Header: Version + Status + Source
-            HStack(alignment: .center, spacing: 8) {
-                HStack(spacing: 4) {
-                    Image(systemName: isLatest ? "checkmark.circle.fill" : "circle.fill")
-                        .font(.caption2)
-                        .foregroundStyle(isLatest ? .green : .secondary)
-                    
-                    Text("v\(dep.number ?? 1)")
-                        .font(.subheadline.monospacedDigit().weight(.bold))
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(isLatest ? Color.green.opacity(0.12) : Color(.secondarySystemFill))
-                .foregroundStyle(isLatest ? Color.green : Color.primary)
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                
+        VStack(alignment: .leading, spacing: 4) {
+            IconListRow(
+                title: dep.number.map { Text(verbatim: "v\($0)") } ?? Text(verbatim: String(dep.id.prefix(7))),
+                subtitle: annotationText(dep),
+                systemImage: AppSymbol.history,
+                isActive: isLatest
+            ) {
                 if isLatest {
                     Text("Active")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.green)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.green.opacity(0.12)))
+                        .capsuleBadge(.success)
                 }
-                
-                Spacer()
-                
-                HStack(spacing: 4) {
-                    Image(systemName: sourceIcon(for: dep.source))
-                        .font(.caption2)
-                    Text(dep.displaySource)
-                        .font(.caption2.weight(.medium))
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Color(.secondarySystemFill))
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                CapsuleBadge(verbatim: dep.displaySource, tone: .neutral, systemImage: sourceIcon(for: dep.source))
             }
-            
-            // Annotation message
-            if let msg = dep.annotations?.message, !msg.isEmpty {
-                Text(msg)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-            }
-            
-            // Footer: Timestamp + Author + ID
+
+            // Footer: timestamp, author and short ID on one caption line.
             HStack(spacing: 8) {
                 if let created = dep.createdOn, let date = DateFormatters.parseISO8601(created) {
-                    HStack(spacing: 4) {
-                        Image(systemName: "clock")
-                            .font(.caption2)
-                        Text(date.relativeFormatted())
-                            .font(.caption)
-                    }
-                    .foregroundStyle(.secondary)
+                    Text(verbatim: date.relativeFormatted())
                 }
-                
                 if let author = dep.authorEmail ?? dep.author, !author.isEmpty {
-                    Text("•")
-                        .font(.caption2)
-                        .foregroundStyle(.tertiary)
-                    
-                    HStack(spacing: 4) {
-                        Image(systemName: "person.circle")
-                            .font(.caption2)
-                        Text(author)
-                            .font(.caption)
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(.secondary)
+                    Text(verbatim: author)
+                        .lineLimit(1)
                 }
-                
-                Spacer()
-                
-                Text(dep.id.prefix(7))
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
+                Spacer(minLength: 8)
+                Text(verbatim: String(dep.id.prefix(7)))
+                    .monospacedDigit()
             }
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.leading, IconSpec.listRow.columnWidth + LayoutSpacing.iconText)
         }
         .padding(.vertical, 2)
     }
-    
+
+    /// "Rollback to Version #n", or plain "Rollback" when the version number wasn't returned.
+    private func rollbackTitle(_ dep: WorkerDeployment) -> LocalizedStringKey {
+        if let number = dep.number {
+            return "Rollback to Version #\(number)"
+        }
+        return "Rollback"
+    }
+
+    private func annotationText(_ dep: WorkerDeployment) -> Text? {
+        guard let msg = dep.annotations?.message, !msg.isEmpty else { return nil }
+        return Text(verbatim: msg)
+    }
+
     private func sourceIcon(for source: String?) -> String {
-        guard let s = source?.lowercased() else { return "cloud" }
-        if s.contains("wrangler") { return "terminal.fill" }
-        if s.contains("dash") { return "macwindow" }
-        if s.contains("git") { return "arrow.triangle.branch" }
-        if s.contains("rollback") { return "arrow.counterclockwise" }
-        if s.contains("api") { return "network" }
-        return "cloud"
+        guard let s = source?.lowercased() else { return AppSymbol.dnsOnly }
+        if s.contains("wrangler") { return AppSymbol.terminal }
+        if s.contains("dash") { return AppSymbol.pages }
+        if s.contains("git") { return AppSymbol.routing }
+        if s.contains("rollback") { return AppSymbol.rollback }
+        if s.contains("api") { return AppSymbol.network }
+        return AppSymbol.dnsOnly
     }
 }

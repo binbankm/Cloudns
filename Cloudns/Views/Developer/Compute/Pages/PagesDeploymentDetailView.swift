@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - PagesDeploymentDetailView
+
 // Apple HIG Compliant Pages Deployment Inspector & Build Terminal Logs
 
 struct PagesDeploymentDetailView: View {
@@ -8,13 +9,13 @@ struct PagesDeploymentDetailView: View {
     let projectName: String
     let deployment: PagesDeployment
     @ObservedObject var parentViewModel: PagesProjectDetailViewModel
-    
+
     @StateObject private var viewModel: PagesDeploymentDetailViewModel
     @Environment(\.dismiss) private var dismiss
     @State private var showingRollbackAlert = false
     @State private var showingDeleteAlert = false
     @State private var isActionRunning = false
-    
+
     init(accountId: String, projectName: String, deployment: PagesDeployment, parentViewModel: PagesProjectDetailViewModel) {
         self.accountId = accountId
         self.projectName = projectName
@@ -22,98 +23,103 @@ struct PagesDeploymentDetailView: View {
         self.parentViewModel = parentViewModel
         _viewModel = StateObject(wrappedValue: PagesDeploymentDetailViewModel(accountId: accountId, projectName: projectName, deployment: deployment))
     }
-    
+
     var isSuccess: Bool { deployment.latestStage?.status == "success" }
-    
+
+    private var statusTone: StatusTone {
+        switch deployment.latestStage?.status?.lowercased() {
+        case "success": return .success
+        case "failure", "failed": return .error
+        case "canceled", "cancelled", "skipped": return .inactive
+        default: return .warning
+        }
+    }
+
+    private var headerBadges: [HeaderBadge] {
+        var badges: [HeaderBadge] = []
+        if let status = deployment.latestStage?.status, !status.isEmpty {
+            badges.append(
+                HeaderBadge(
+                    verbatim: APIValueLabel.string(status),
+                    style: .status(statusTone)
+                )
+            )
+        } else {
+            // No stage status returned: unknown, never guessed as pending.
+            badges.append(HeaderBadge("Unknown", style: .neutral))
+        }
+        if let env = deployment.environment {
+            badges.append(
+                HeaderBadge(
+                    LocalizedStringKey(env.capitalized),
+                    style: env.lowercased() == "production" ? .accent : .neutral
+                )
+            )
+        }
+        return badges
+    }
+
+    private var hasOverviewRows: Bool {
+        deployment.deploymentTrigger?.metadata?.branch != nil
+            || deployment.deploymentTrigger?.metadata?.commitHash != nil
+            || !(deployment.deploymentTrigger?.metadata?.commitMessage ?? "").isEmpty
+            || deployment.url.flatMap { URL(string: $0) } != nil
+    }
+
     var body: some View {
         List {
+            Section {
+                ResourceHeaderCard(
+                    systemImage: AppSymbol.pages,
+                    title: projectName,
+                    badges: headerBadges
+                )
+                .cardListRow()
+            }
+
             // MARK: - Overview
-            Section(header: Text("Deployment Overview")) {
-                LabeledContent {
-                    let status = deployment.latestStage?.status?.capitalized ?? (isSuccess ? "Success" : "Pending")
-                    Text(status)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(isSuccess ? .green : .orange)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill((isSuccess ? Color.green : Color.orange).opacity(0.12)))
-                } label: {
-                    Text("Status")
-                }
-                
-                if let env = deployment.environment {
-                    LabeledContent("Environment", value: env.capitalized)
-                }
-                
-                if let branch = deployment.deploymentTrigger?.metadata?.branch {
-                    LabeledContent("Branch", value: branch)
-                }
-                
-                if let hash = deployment.deploymentTrigger?.metadata?.commitHash {
-                    LabeledContent {
-                        Text(String(hash.prefix(7)))
-                            .font(.body.monospacedDigit())
-                    } label: {
-                        Text("Commit")
+
+            if hasOverviewRows {
+                Section(header: Text("Deployment Overview")) {
+                    if let branch = deployment.deploymentTrigger?.metadata?.branch {
+                        LabeledValueRow(title: "Branch", value: branch, isTechnical: true)
                     }
-                }
-                
-                if let msg = deployment.deploymentTrigger?.metadata?.commitMessage, !msg.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Commit Message")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(msg)
-                            .font(.subheadline)
-                            .foregroundStyle(.primary)
+
+                    if let hash = deployment.deploymentTrigger?.metadata?.commitHash {
+                        LabeledValueRow(title: "Commit", value: String(hash.prefix(7)), isTechnical: true)
                     }
-                    .padding(.vertical, 2)
-                }
-                
-                if let urlStr = deployment.url, let url = URL(string: urlStr) {
-                    Link(destination: url) {
-                        HStack {
-                            Text("Preview URL")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(urlStr)
-                                .font(.caption)
-                                .lineLimit(1)
-                                .foregroundStyle(Color.accentColor)
-                            Image(systemName: "arrow.up.right")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                        }
+
+                    if let msg = deployment.deploymentTrigger?.metadata?.commitMessage, !msg.isEmpty {
+                        LabeledValueRow(title: "Commit Message", value: msg)
                     }
-                    .buttonStyle(.plain)
+
+                    if let urlStr = deployment.url, let url = URL(string: urlStr) {
+                        ToolKeyValueRow(label: Text("Preview URL"), value: urlStr, toast: "Preview URL Copied")
+                        FeatureExternalLinkRow(title: "Open Preview in Safari", icon: AppSymbol.externalLink, url: url)
+                    }
                 }
             }
-            
+
             // MARK: - Actions
+
             Section(header: Text("Actions")) {
-                Button {
-                    HapticManager.impact(.medium)
+                FeatureButtonRow(
+                    title: "Rollback / Promote to Production", icon: AppSymbol.rollback,
+                    trailing: { if isActionRunning { ProgressView() } }
+                ) {
                     showingRollbackAlert = true
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.uturn.backward.circle.fill")
-                            .foregroundStyle(.blue)
-                        Text("Rollback / Promote to Production")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                    }
                 }
-                .buttonStyle(.plain)
                 .disabled(isActionRunning)
-                
-                Button {
-                    HapticManager.impact(.medium)
+
+                FeatureButtonRow(
+                    title: "Retry Deployment", icon: AppSymbol.refresh,
+                    trailing: { if isActionRunning { ProgressView() } }
+                ) {
                     Task {
                         isActionRunning = true
                         do {
                             try await parentViewModel.retryDeployment(id: deployment.id)
-                            ToastManager.shared.showSuccess("Deployment Retried", icon: "arrow.clockwise")
+                            ToastManager.shared.showSuccess("Deployment Retried")
                             HapticManager.notification(.success)
                             dismiss()
                         } catch {
@@ -122,46 +128,27 @@ struct PagesDeploymentDetailView: View {
                         }
                         isActionRunning = false
                     }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.clockwise")
-                            .foregroundStyle(.orange)
-                        Text("Retry Deployment")
-                            .font(.body)
-                            .foregroundStyle(.primary)
-                    }
                 }
-                .buttonStyle(.plain)
                 .disabled(isActionRunning)
-                
-                Button(role: .destructive) {
-                    HapticManager.impact(.medium)
+
+                FeatureDestructiveRow(title: "Delete Deployment", icon: AppSymbol.delete, isRunning: isActionRunning) {
                     showingDeleteAlert = true
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "trash")
-                            .foregroundStyle(.red)
-                        Text("Delete Deployment")
-                            .font(.body)
-                            .foregroundStyle(.red)
-                    }
                 }
-                .buttonStyle(.plain)
-                .disabled(isActionRunning)
             }
-            
+
             // MARK: - Build Logs Section
+
             Section(
                 header: HStack {
                     Text("Build & Execution Output")
                     Spacer()
                     if !viewModel.logs.isEmpty {
                         Text("\(viewModel.logs.count) lines")
-                            .font(.caption2.monospacedDigit())
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                     }
                 },
-                footer: Text("Inspect real-time build stages, package installations, and Pages Functions compilation logs.")
+                footer: FeatureFooter(text: "Inspect real-time build stages, package installations, and Pages Functions compilation logs.")
             ) {
                 terminalLogsCard
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -169,6 +156,7 @@ struct PagesDeploymentDetailView: View {
             }
         }
         .listStyle(.insetGrouped)
+        .keyboardDismissible()
         .navigationTitle("Deployment Details")
         .navigationBarTitleDisplayMode(.inline)
         .presentationDragIndicator(.visible)
@@ -186,7 +174,7 @@ struct PagesDeploymentDetailView: View {
                     isActionRunning = true
                     do {
                         try await parentViewModel.rollbackDeployment(id: deployment.id)
-                        ToastManager.shared.showSuccess("Rolled Back to Deployment", icon: "arrow.counterclockwise")
+                        ToastManager.shared.showSuccess("Rolled Back to Deployment")
                         HapticManager.notification(.success)
                         dismiss()
                     } catch {
@@ -206,7 +194,7 @@ struct PagesDeploymentDetailView: View {
                     isActionRunning = true
                     do {
                         try await parentViewModel.deleteDeployment(id: deployment.id)
-                        ToastManager.shared.showSuccess("Deployment Deleted", icon: "trash.fill")
+                        ToastManager.shared.showSuccess("Deployment Deleted")
                         HapticManager.notification(.success)
                         dismiss()
                     } catch {
@@ -221,132 +209,126 @@ struct PagesDeploymentDetailView: View {
             Text("Are you sure you want to delete this deployment? This action cannot be undone.")
         }
     }
-    
+
     // MARK: - Contained Terminal Logs Card
-    
+
     @State private var logSearchQuery: String = ""
-    
+
     private var filteredLogs: [PagesDeploymentLog] {
         if logSearchQuery.isEmpty { return viewModel.logs }
         return viewModel.logs.filter { $0.line.localizedStandardContains(logSearchQuery) }
     }
-    
+
     private var allLogsString: String {
         viewModel.logs.map(\.line).joined(separator: "\n")
     }
-    
+
     @ViewBuilder
     private var terminalLogsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Search / Filter sub-bar (if logs exist)
             if !viewModel.logs.isEmpty {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    
-                    TextField("Filter build logs…", text: $logSearchQuery)
-                        .font(.caption)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                    
-                    if !logSearchQuery.isEmpty {
-                        Button {
-                            logSearchQuery = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+                HStack(spacing: LayoutSpacing.grid) {
+                    HStack(spacing: 6) {
+                        Image(systemName: AppSymbol.search)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityHidden(true)
+
+                        TextField("Filter build logs…", text: $logSearchQuery)
+                            .font(.subheadline)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+
+                        if !logSearchQuery.isEmpty {
+                            Button {
+                                logSearchQuery = ""
+                            } label: {
+                                Image(systemName: AppSymbol.clearText)
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .accessibilityLabel(Text("Clear"))
                         }
                     }
-                    
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: LayoutSpacing.minTapTarget)
+                    .background(Color(uiColor: .tertiarySystemFill))
+                    .clipShape(Capsule())
+
                     Button {
                         copyToClipboard(allLogsString, toast: "All Logs Copied")
                     } label: {
-                        Label("Copy", systemImage: "doc.on.doc")
-                            .font(.caption2.weight(.medium))
+                        Image(systemName: AppSymbol.copy)
+                            .font(.body)
+                            .frame(minWidth: LayoutSpacing.minTapTarget, minHeight: LayoutSpacing.minTapTarget)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
+                    .accessibilityLabel(Text("Copy"))
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-                .background(Color(uiColor: .secondarySystemGroupedBackground))
-                
+                .padding(.horizontal, LayoutSpacing.cardPadding)
+                .padding(.vertical, LayoutSpacing.grid)
+
                 Divider()
             }
-            
+
             // Vertically scrollable console with natural text wrapping
             if viewModel.isLoadingLogs {
-                VStack(spacing: 12) {
-                    ProgressView()
-                        .controlSize(.regular)
-                    Text("Loading build logs from Cloudflare edge…")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                ToolLoadingRow(message: "Loading build logs from Cloudflare edge…")
+                    .padding(LayoutSpacing.cardPadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            } else if viewModel.logs.isEmpty, let errorMessage = viewModel.errorMessage {
+                // A failed fetch is not "no logs recorded".
+                NativeErrorStateView(message: LocalizedStringKey(errorMessage)) {
+                    Task { await viewModel.fetchLogs() }
                 }
-                .frame(maxWidth: .infinity)
                 .frame(height: 200)
             } else if viewModel.logs.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "text.line.magnify")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                    Text("No logs recorded for this deployment.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 120)
+                InlineEmptyRow("No logs recorded for this deployment.")
+                    .padding(LayoutSpacing.cardPadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else if filteredLogs.isEmpty && !logSearchQuery.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.title3)
-                        .foregroundStyle(.secondary)
-                    Text("No log lines matching '\(logSearchQuery)'")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 120)
+                InlineEmptyRow("No log lines matching '\(logSearchQuery)'")
+                    .padding(LayoutSpacing.cardPadding)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(Array(filteredLogs.enumerated()), id: \.element.id) { idx, log in
                             HStack(alignment: .top, spacing: 8) {
                                 Text("\(idx + 1)")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(Color(.tertiaryLabel))
-                                    .frame(width: 24, alignment: .trailing)
-                                
+                                    .font(.caption.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 28, alignment: .trailing)
+
                                 Text(log.line)
-                                    .font(.caption2.monospaced())
+                                    .font(.caption.monospaced())
                                     .foregroundStyle(logColor(log.line))
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
-                    .padding(16)
+                    .padding(LayoutSpacing.cardPadding)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(height: 280)
                 .textSelection(.enabled)
             }
         }
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .adaptiveCardSurface()
     }
-    
+
     private func logColor(_ line: String) -> Color {
         let lower = line.lowercased()
         if lower.contains("error") || lower.contains("failed") || lower.contains("fatal") || lower.contains("exception") {
-            return .red
+            return StatusTone.error.textColor
         } else if lower.contains("warn") {
-            return .orange
+            return StatusTone.warning.textColor
         } else if lower.contains("success") || lower.contains("complete") || lower.contains("published") || lower.contains("ready") {
-            return .green
-        } else if lower.contains("info") || lower.contains("building") || lower.contains("deploying") {
-            return .blue
+            return StatusTone.success.textColor
         }
+        // Informational lines stay in the primary text color; blue is not a status.
         return .primary
     }
 }

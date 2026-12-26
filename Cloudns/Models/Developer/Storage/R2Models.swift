@@ -7,30 +7,29 @@ public struct R2Bucket: Codable, Identifiable, Equatable, Hashable, Sendable {
     public let name: String
     public let creationDate: String?
     public let location: String?
-    
+
     public func hash(into hasher: inout Hasher) {
         hasher.combine(name)
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case name
         case creationDate = "creation_date"
         case location
     }
-    
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.name = try container.decodeIfPresent(String.self, forKey: .name) ?? "Bucket"
         self.creationDate = try container.decodeIfPresent(String.self, forKey: .creationDate)
         self.location = try container.decodeIfPresent(String.self, forKey: .location)
     }
-    
+
     public init(name: String, creationDate: String? = "2024-01-01T00:00:00Z", location: String? = "WNAM") {
         self.name = name
         self.creationDate = creationDate
         self.location = location
     }
-    
 }
 
 public struct R2Object: Codable, Identifiable, Equatable, Sendable {
@@ -42,17 +41,17 @@ public struct R2Object: Codable, Identifiable, Equatable, Sendable {
     public let uploaded: String?
     public let storageClass: String?
     public let httpEtag: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case key, size, etag, version, uploaded
         case storageClass = "storage_class"
         case httpEtag
     }
-    
+
     public var formattedSize: String {
         return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
     }
-    
+
     public init(
         key: String,
         size: Int = 1048576,
@@ -70,11 +69,11 @@ public struct R2Object: Codable, Identifiable, Equatable, Sendable {
         self.storageClass = storageClass
         self.httpEtag = httpEtag
     }
-    
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.key = (try? container.decode(String.self, forKey: .key)) ?? ""
-        
+
         if let intSize = try? container.decode(Int.self, forKey: .size) {
             self.size = intSize
         } else if let dblSize = try? container.decode(Double.self, forKey: .size) {
@@ -84,14 +83,14 @@ public struct R2Object: Codable, Identifiable, Equatable, Sendable {
         } else {
             self.size = 0
         }
-        
+
         self.etag = (try? container.decodeIfPresent(String.self, forKey: .etag)) ?? (try? container.decodeIfPresent(String.self, forKey: .httpEtag))
         self.version = try? container.decodeIfPresent(String.self, forKey: .version)
         self.uploaded = try? container.decodeIfPresent(String.self, forKey: .uploaded)
         self.storageClass = (try? container.decodeIfPresent(String.self, forKey: .storageClass)) ?? "Standard"
         self.httpEtag = try? container.decodeIfPresent(String.self, forKey: .httpEtag)
     }
-    
+
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(key, forKey: .key)
@@ -102,13 +101,12 @@ public struct R2Object: Codable, Identifiable, Equatable, Sendable {
         try container.encodeIfPresent(storageClass, forKey: .storageClass)
         try container.encodeIfPresent(httpEtag, forKey: .httpEtag)
     }
-    
 }
 
 public struct R2ManagedDomain: Codable, Equatable, Sendable {
     public let domain: String?
     public let enabled: Bool?
-    
+
     public init(domain: String? = nil, enabled: Bool? = nil) {
         self.domain = domain
         self.enabled = enabled
@@ -123,7 +121,7 @@ public struct R2CustomDomain: Codable, Identifiable, Equatable, Sendable {
     public let zoneName: String?
     public let enabled: Bool?
     public let minTLS: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case domain, status, enabled, minTLS
         case zoneId
@@ -131,7 +129,7 @@ public struct R2CustomDomain: Codable, Identifiable, Equatable, Sendable {
         case zoneName
         case zone_name
     }
-    
+
     public init(domain: String, status: String? = "active", zoneId: String? = nil, zoneName: String? = nil, enabled: Bool? = true, minTLS: String? = nil) {
         self.domain = domain
         self.status = status
@@ -140,7 +138,7 @@ public struct R2CustomDomain: Codable, Identifiable, Equatable, Sendable {
         self.enabled = enabled
         self.minTLS = minTLS
     }
-    
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.domain = (try? container.decode(String.self, forKey: .domain)) ?? ""
@@ -148,16 +146,40 @@ public struct R2CustomDomain: Codable, Identifiable, Equatable, Sendable {
         self.minTLS = try? container.decodeIfPresent(String.self, forKey: .minTLS)
         self.zoneId = (try? container.decodeIfPresent(String.self, forKey: .zoneId)) ?? (try? container.decodeIfPresent(String.self, forKey: .zone_id))
         self.zoneName = (try? container.decodeIfPresent(String.self, forKey: .zoneName)) ?? (try? container.decodeIfPresent(String.self, forKey: .zone_name))
-        
+
         if let statusStr = try? container.decode(String.self, forKey: .status) {
             self.status = statusStr
-        } else if let statusObj = try? container.decode([String: String].self, forKey: .status) {
-            self.status = statusObj["ownership"] ?? statusObj["ssl"] ?? "active"
+        } else if let statusObj = try? container.decode(StatusObject.self, forKey: .status) {
+            self.status = Self.combinedStatus(ownership: statusObj.ownership, ssl: statusObj.ssl)
         } else {
-            self.status = "active"
+            // Missing or unreadable status is unknown — never reported as "active".
+            self.status = nil
         }
     }
-    
+
+    /// Documented `status: { ownership, ssl }` (pending/active/deactivated/blocked/error/unknown,
+    /// ssl also initializing). Values are decoded leniently so an unexpected type does not drop the domain.
+    private struct StatusObject: Decodable {
+        let ownership: String?
+        let ssl: String?
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            ownership = try? container.decodeIfPresent(String.self, forKey: .ownership)
+            ssl = try? container.decodeIfPresent(String.self, forKey: .ssl)
+        }
+
+        enum Keys: String, CodingKey { case ownership, ssl }
+    }
+
+    /// "active" only when every reported part is active; otherwise the first part that is not
+    /// (ownership before SSL). nil when neither part is present.
+    static func combinedStatus(ownership: String?, ssl: String?) -> String? {
+        let parts = [ownership, ssl].compactMap { $0 }.filter { !$0.isEmpty }
+        guard !parts.isEmpty else { return nil }
+        return parts.first { $0.lowercased() != "active" } ?? "active"
+    }
+
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(domain, forKey: .domain)
@@ -167,7 +189,6 @@ public struct R2CustomDomain: Codable, Identifiable, Equatable, Sendable {
         try container.encodeIfPresent(enabled, forKey: .enabled)
         try container.encodeIfPresent(minTLS, forKey: .minTLS)
     }
-    
 }
 
 public struct R2CORSRule: Codable, Identifiable, Equatable, Sendable {
@@ -178,24 +199,24 @@ public struct R2CORSRule: Codable, Identifiable, Equatable, Sendable {
     public var allowedHeaders: [String]?
     public var exposeHeaders: [String]?
     public var maxAgeSeconds: Int?
-    
+
     enum CodingKeys: String, CodingKey {
         case customId = "id"
         case allowed
         case exposeHeaders
         case maxAgeSeconds
     }
-    
+
     private struct AllowedConfig: Codable, Sendable {
         let origins: [String]
         let methods: [String]
         let headers: [String]?
-        
+
         enum CodingKeys: String, CodingKey {
             case origins, methods, headers
         }
     }
-    
+
     public init(allowedOrigins: [String], allowedMethods: [String], allowedHeaders: [String]? = nil, exposeHeaders: [String]? = nil, maxAgeSeconds: Int? = 3600, customId: String? = nil) {
         self.allowedOrigins = allowedOrigins
         self.allowedMethods = allowedMethods
@@ -204,13 +225,13 @@ public struct R2CORSRule: Codable, Identifiable, Equatable, Sendable {
         self.maxAgeSeconds = maxAgeSeconds
         self.customId = customId
     }
-    
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.customId = try? container.decodeIfPresent(String.self, forKey: .customId)
         self.exposeHeaders = try? container.decodeIfPresent([String].self, forKey: .exposeHeaders)
         self.maxAgeSeconds = try? container.decodeIfPresent(Int.self, forKey: .maxAgeSeconds)
-        
+
         if let allowed = try? container.decode(AllowedConfig.self, forKey: .allowed) {
             self.allowedOrigins = allowed.origins
             self.allowedMethods = allowed.methods
@@ -225,15 +246,14 @@ public struct R2CORSRule: Codable, Identifiable, Equatable, Sendable {
             self.allowedHeaders = nil
         }
     }
-    
+
     public func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encodeIfPresent(customId, forKey: .customId)
         try container.encodeIfPresent(exposeHeaders, forKey: .exposeHeaders)
         try container.encodeIfPresent(maxAgeSeconds, forKey: .maxAgeSeconds)
-        
+
         let allowed = AllowedConfig(origins: allowedOrigins, methods: allowedMethods, headers: allowedHeaders)
         try container.encode(allowed, forKey: .allowed)
     }
-    
 }

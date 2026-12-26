@@ -1,173 +1,86 @@
+import Combine
 import Foundation
 import SwiftUI
-import Combine
 
+/// Transform rules: URL rewrite (`http_request_transform`), request header
+/// (`http_request_late_transform`) and response header (`http_response_headers_transform`) phases.
 @MainActor
-final class TransformRulesViewModel: BaseLoadableViewModel {
+final class TransformRulesViewModel: RulesetPhaseViewModel {
+    static let urlRewritePhase = RulesetPhase.urlRewrite
+    static let requestHeaderPhase = RulesetPhase.requestHeaders
+    static let responseHeaderPhase = RulesetPhase.responseHeaders
+
     let zoneId: String
-    private let wafService: WAFRulesServiceProtocol
-    
-    @Published var selectedPhase: String = "http_request_transform" {
+
+    @Published var selectedPhase: String = TransformRulesViewModel.urlRewritePhase {
         didSet {
+            guard oldValue != selectedPhase else { return }
             Task { await fetchTransformRules() }
         }
     }
-    
-    @Published var ruleset: Ruleset?
-    @Published var rules: [WAFRule] = []
-    
+
     init(zoneId: String, wafService: WAFRulesServiceProtocol = WAFRulesService.shared) {
         self.zoneId = zoneId
-        self.wafService = wafService
-        super.init()
+        super.init(wafService: wafService)
     }
-    
+
     func fetchTransformRules() async {
-        await executeLoadingTask {
-            let rs = try await self.wafService.fetchRulesetByPhase(zoneId: self.zoneId, phase: self.selectedPhase)
-            self.ruleset = rs
-            self.rules = rs?.rules ?? []
-        }
+        await loadPhase(zoneId: zoneId, phase: selectedPhase)
     }
-    
-    func toggleRule(rule: WAFRule) async {
-        guard let rs = ruleset else { return }
-        
-        if let index = rules.firstIndex(where: { $0.id == rule.id }) {
-            let updatedRule = WAFRule(id: rule.id, action: rule.action, expression: rule.expression, description: rule.description, enabled: !rule.enabled, ratelimit: rule.ratelimit, action_parameters: rule.action_parameters)
-            rules[index] = updatedRule
-        }
-        
-        do {
-            try await wafService.updateWAFRule(
-                zoneId: zoneId,
-                rulesetId: rs.id,
-                ruleId: rule.id,
-                action: rule.action,
-                expression: rule.expression,
-                description: rule.description,
-                enabled: !rule.enabled,
-                ratelimit: rule.ratelimit,
-                actionParameters: rule.action_parameters
-            )
-            HapticManager.notification(.success)
-        } catch {
-            if let index = rules.firstIndex(where: { $0.id == rule.id }) {
-                let updatedRule = WAFRule(id: rule.id, action: rule.action, expression: rule.expression, description: rule.description, enabled: rule.enabled, ratelimit: rule.ratelimit, action_parameters: rule.action_parameters)
-                rules[index] = updatedRule
-            }
-            self.errorMessage = "Failed to update rule status: \(error.localizedDescription)"
-        }
+
+    /// Creates a URL rewrite rule in `http_request_transform`, whatever tab is showing.
+    func createRewriteRule(expression: String, description: String, enabled: Bool, rewritePath: String, rewriteQuery: String? = nil) async -> Bool {
+        await saveNewRule(
+            zoneId: zoneId,
+            phase: Self.urlRewritePhase,
+            action: "rewrite",
+            expression: expression,
+            description: description,
+            enabled: enabled,
+            actionParameters: TransformRuleForm.rewriteParameters(path: rewritePath, query: rewriteQuery)
+        )
     }
-    
-    func deleteRule(at offsets: IndexSet) {
-        let rulesToDelete = offsets.map { rules[$0] }
-        rules.remove(atOffsets: offsets)
-        Task {
-            for rule in rulesToDelete {
-                await performDelete(ruleId: rule.id)
-            }
-        }
+
+    /// Creates a header rule in the given header phase (not the phase of the visible tab).
+    func createHeaderRule(phase: String, expression: String, description: String, enabled: Bool, headerName: String, operation: String, value: String?) async -> Bool {
+        await saveNewRule(
+            zoneId: zoneId,
+            phase: phase,
+            action: "rewrite",
+            expression: expression,
+            description: description,
+            enabled: enabled,
+            actionParameters: TransformRuleForm.headerParameters(name: headerName, operation: operation, value: value)
+        )
     }
-    
-    func deleteRule(ruleId: String) async {
-        await performDelete(ruleId: ruleId)
-    }
-    
-    private func performDelete(ruleId: String) async {
-        guard let rs = ruleset else { return }
-        do {
-            try await wafService.deleteWAFRule(zoneId: zoneId, rulesetId: rs.id, ruleId: ruleId)
-            rules.removeAll { $0.id == ruleId }
-            HapticManager.notification(.success)
-        } catch {
-            self.errorMessage = error.localizedDescription
-        }
-    }
-    
-    func createRewriteRule(zoneId: String, expression: String, description: String, enabled: Bool, rewritePath: String, rewriteQuery: String? = nil) async -> Bool {
+}
+
+/// Builds and reads the action parameters edited by the transform rule form.
+enum TransformRuleForm {
+    static func rewriteParameters(path: String, query: String?) -> ActionParameters {
         var params = ActionParameters()
-        let queryTarget = rewriteQuery.flatMap { $0.isEmpty ? nil : RewriteTarget(value: $0, expression: nil) }
-        params.uri = URIRewrite(path: RewriteTarget(value: rewritePath, expression: nil), query: queryTarget)
-        
-        do {
-            let updatedRuleset: Ruleset
-            if let rs = ruleset {
-                updatedRuleset = try await wafService.createWAFRule(
-                    zoneId: zoneId,
-                    rulesetId: rs.id,
-                    action: "rewrite",
-                    expression: expression,
-                    description: description,
-                    enabled: enabled,
-                    ratelimit: nil,
-                    actionParameters: params
-                )
-            } else {
-                updatedRuleset = try await wafService.createRuleset(
-                    zoneId: zoneId,
-                    phase: "http_request_transform",
-                    action: "rewrite",
-                    expression: expression,
-                    description: description,
-                    enabled: enabled,
-                    ratelimit: nil,
-                    actionParameters: params
-                )
-            }
-            
-            self.ruleset = updatedRuleset
-            self.rules = updatedRuleset.rules ?? []
-            
-            HapticManager.notification(.success)
-            return true
-        } catch {
-            self.errorMessage = error.localizedDescription
-            return false
-        }
+        let trimmedPath = path.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pathTarget = trimmedPath.isEmpty ? nil : RewriteTarget(value: trimmedPath, expression: nil)
+        let queryTarget = query.flatMap { $0.isEmpty ? nil : RewriteTarget(value: $0, expression: nil) }
+        params.uri = URIRewrite(path: pathTarget, query: queryTarget)
+        return params
     }
-    
-    func createHeaderRule(zoneId: String, phase: String, expression: String, description: String, enabled: Bool, headerName: String, operation: String, value: String?) async -> Bool {
+
+    static func headerParameters(name: String, operation: String, value: String?) -> ActionParameters {
         var params = ActionParameters()
-        let headerTransform = HeaderTransform(operation: operation, value: operation == "set" ? value : nil, expression: nil)
-        params.headers = [headerName: headerTransform]
-        
-        let action = "rewrite"
-        
-        do {
-            let updatedRuleset: Ruleset
-            if let rs = ruleset {
-                updatedRuleset = try await wafService.createWAFRule(
-                    zoneId: zoneId,
-                    rulesetId: rs.id,
-                    action: action,
-                    expression: expression,
-                    description: description,
-                    enabled: enabled,
-                    ratelimit: nil,
-                    actionParameters: params
-                )
-            } else {
-                updatedRuleset = try await wafService.createRuleset(
-                    zoneId: zoneId,
-                    phase: phase,
-                    action: action,
-                    expression: expression,
-                    description: description,
-                    enabled: enabled,
-                    ratelimit: nil,
-                    actionParameters: params
-                )
-            }
-            
-            self.ruleset = updatedRuleset
-            self.rules = updatedRuleset.rules ?? []
-            
-            HapticManager.notification(.success)
-            return true
-        } catch {
-            self.errorMessage = error.localizedDescription
-            return false
+        params.headers = [name: HeaderTransform(operation: operation, value: operation == "set" || operation == "add" ? value : nil, expression: nil)]
+        return params
+    }
+
+    /// Whether the form can faithfully show and rewrite the rule's action: a static path/query rewrite,
+    /// or exactly one header with a static value. Anything else is edited as expression/name only.
+    static func canEditAction(of rule: WAFRule, phase: String) -> Bool {
+        guard let params = rule.action_parameters else { return false }
+        if phase == RulesetPhase.urlRewrite {
+            guard let uri = params.uri else { return false }
+            return uri.path?.expression == nil && uri.query?.expression == nil
         }
+        guard let headers = params.headers, headers.count == 1, let header = headers.values.first else { return false }
+        return header.expression == nil
     }
 }

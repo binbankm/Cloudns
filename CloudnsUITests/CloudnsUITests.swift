@@ -8,13 +8,11 @@
 import XCTest
 
 final class CloudnsUITests: XCTestCase {
-
     override func setUpWithError() throws {
         continueAfterFailure = false
     }
 
-    override func tearDownWithError() throws {
-    }
+    override func tearDownWithError() throws {}
 
     @MainActor
     func testAppLaunchAndMainTabSwitching() throws {

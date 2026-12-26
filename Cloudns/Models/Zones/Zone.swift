@@ -9,7 +9,7 @@ public struct ZonePlan: Codable, Equatable, Hashable, Sendable {
     public let isSubscribed: Bool?
     public let canSubscribe: Bool?
     public let legacyId: String?
-    
+
     public init(id: String? = nil, name: String? = nil, price: Double? = nil, currency: String? = nil, frequency: String? = nil, isSubscribed: Bool? = nil, canSubscribe: Bool? = nil, legacyId: String? = nil) {
         self.id = id
         self.name = name
@@ -20,43 +20,44 @@ public struct ZonePlan: Codable, Equatable, Hashable, Sendable {
         self.canSubscribe = canSubscribe
         self.legacyId = legacyId
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case id, name, price, currency, frequency
         case isSubscribed = "is_subscribed"
         case canSubscribe = "can_subscribe"
         case legacyId = "legacy_id"
     }
-    
+
+    /// Human-readable plan name. Derived from `planTier` so both always agree;
+    /// never defaults to "Free" when the plan cannot be determined.
     public var displayName: String {
-        if let name = name, !name.isEmpty {
-            let lower = name.lowercased()
-            if lower.contains("free") { return "Free" }
-            if lower.contains("pro") { return "Pro" }
-            if lower.contains("business") { return "Business" }
-            if lower.contains("enterprise") { return "Enterprise" }
+        let tier = planTier
+        if tier.isKnown { return tier.displayName }
+        if let name = name?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
             return name
         }
-        if let legacy = legacyId, !legacy.isEmpty {
-            return legacy.capitalized
-        }
-        return "Free"
+        return PlanTier.unknown.displayName
     }
-    
+
+    /// Legacy fallback tier from the deprecated zone `plan` object.
+    /// Checks `legacy_id` first, then the first word of `name`, both by exact token.
+    /// Returns `.unknown` instead of guessing.
     public var planTier: PlanTier {
-        let text = (name ?? legacyId ?? "").lowercased()
-        if text.contains("enterprise") { return .enterprise }
-        if text.contains("business") || text.contains("biz") { return .business }
-        if text.contains("pro") { return .pro }
-        if text.contains("free") { return .free }
-        return .free
+        let fromLegacy = PlanTier.fromLegacyToken(legacyId)
+        if fromLegacy.isKnown { return fromLegacy }
+        let firstWord = name?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(separator: " ")
+            .first
+            .map { String($0) }
+        return PlanTier.fromLegacyToken(firstWord)
     }
 }
 
 public struct ZoneAccount: Codable, Equatable, Hashable, Sendable {
     public let id: String
     public let name: String?
-    
+
     public init(id: String, name: String? = nil) {
         self.id = id
         self.name = name
@@ -79,7 +80,7 @@ public struct Zone: Codable, Identifiable, Equatable, Hashable, Sendable {
     public let modifiedOn: String?
     public let createdOn: String?
     public let activatedOn: String?
-    
+
     public init(
         account: ZoneAccount? = nil,
         id: String,
@@ -87,7 +88,7 @@ public struct Zone: Codable, Identifiable, Equatable, Hashable, Sendable {
         status: String = "active",
         paused: Bool = false,
         type: String? = "full",
-        plan: ZonePlan? = ZonePlan(name: "Free"),
+        plan: ZonePlan? = nil,
         developmentMode: Int? = nil,
         nameServers: [String]? = nil,
         originalNameServers: [String]? = nil,
@@ -113,7 +114,7 @@ public struct Zone: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.createdOn = createdOn
         self.activatedOn = activatedOn
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case id, name, status, paused, type, plan
         case developmentMode = "development_mode"
@@ -126,7 +127,7 @@ public struct Zone: Codable, Identifiable, Equatable, Hashable, Sendable {
         case activatedOn = "activated_on"
         case account
     }
-    
+
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         self.id = try container.decode(String.self, forKey: .id)
@@ -145,8 +146,9 @@ public struct Zone: Codable, Identifiable, Equatable, Hashable, Sendable {
         self.activatedOn = try container.decodeIfPresent(String.self, forKey: .activatedOn)
         self.account = try container.decodeIfPresent(ZoneAccount.self, forKey: .account)
     }
-    
+
+    /// Legacy fallback tier. Prefer `ZonePlanStore` (zone subscription) for gating.
     public var planTier: PlanTier {
-        plan?.planTier ?? .free
+        plan?.planTier ?? .unknown
     }
 }

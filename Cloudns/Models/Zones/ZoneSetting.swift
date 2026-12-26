@@ -8,6 +8,7 @@ struct SecurityHeader: Codable, Equatable, Sendable {
         var nosniff: Bool
         var preload: Bool?
     }
+
     var strict_transport_security: StrictTransportSecurity
 }
 
@@ -19,7 +20,7 @@ enum SettingValue: Codable, Equatable {
     case securityHeader(SecurityHeader)
     case null
     case unknown
-    
+
     init(from decoder: Decoder) throws {
         let container = try decoder.singleValueContainer()
         if container.decodeNil() {
@@ -38,7 +39,7 @@ enum SettingValue: Codable, Equatable {
             self = .unknown
         }
     }
-    
+
     func encode(to encoder: Encoder) throws {
         var container = encoder.singleValueContainer()
         switch self {
@@ -51,7 +52,7 @@ enum SettingValue: Codable, Equatable {
         case .unknown: break
         }
     }
-    
+
     var stringValue: String? {
         switch self {
         case .string(let val): return val
@@ -60,7 +61,7 @@ enum SettingValue: Codable, Equatable {
         default: return nil
         }
     }
-    
+
     var boolValue: Bool {
         switch self {
         case .bool(let val): return val
@@ -69,7 +70,7 @@ enum SettingValue: Codable, Equatable {
         default: return false
         }
     }
-    
+
     var intValue: Int? {
         switch self {
         case .int(let val): return val
@@ -77,17 +78,17 @@ enum SettingValue: Codable, Equatable {
         default: return nil
         }
     }
-    
+
     var objectValue: [String: String]? {
         if case .object(let val) = self { return val }
         return nil
     }
-    
+
     var securityHeaderValue: SecurityHeader? {
         if case .securityHeader(let val) = self { return val }
         return nil
     }
-    
+
     var rawAnyValue: Any {
         switch self {
         case .string(let val): return val
@@ -115,32 +116,20 @@ struct ZoneSetting: Codable, Identifiable, Sendable {
     let value: SettingValue
     let editable: Bool?
     let modified_on: String?
-    
+
     init(id: String? = nil, value: SettingValue, editable: Bool? = nil, modified_on: String? = nil) {
         self.rawId = id
         self.value = value
         self.editable = editable
         self.modified_on = modified_on
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case rawId = "id"
         case value
         case editable
         case modified_on
     }
-}
-
-struct ZoneSettingsResponse: Codable, Sendable {
-    let success: Bool
-    let errors: [CloudflareError]?
-    let result: [ZoneSetting]?
-}
-
-struct ZoneSettingUpdateResponse: Codable, Sendable {
-    let success: Bool
-    let errors: [CloudflareError]?
-    let result: ZoneSetting?
 }
 
 // MARK: - Bot Management Config
@@ -152,7 +141,7 @@ public struct BotManagementConfig: Codable, Sendable {
     public let sbfm_likely_automated: String?
     public let sbfm_verified_bots: String?
     public let sbfm_static_resource_protection: Bool?
-    
+
     public init(
         fight_mode: Bool? = nil,
         optimize_wordpress: Bool? = nil,

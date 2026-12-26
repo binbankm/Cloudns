@@ -1,69 +1,98 @@
 import SwiftUI
 
 // MARK: - CacheRulesView
+
 // Apple HIG Compliant Cloudflare Cache Rules & Edge TTL Engine
 
 struct CacheRulesView: View {
     let zoneId: String
-    
+
     @StateObject private var viewModel: CacheRulesViewModel
+    @ObservedObject private var planStore = ZonePlanStore.shared
     @State private var showingAddSheet = false
+    @State private var ruleToEdit: WAFRule?
     @State private var ruleToDelete: WAFRule?
     @State private var showingDeleteConfirm = false
-    
+
     init(zoneId: String) {
         self.zoneId = zoneId
         _viewModel = StateObject(wrappedValue: CacheRulesViewModel(zoneId: zoneId))
     }
-    
+
+    private var quota: QuotaUsage {
+        QuotaUsage(used: viewModel.rules.count, limit: CloudflareFeatureCatalog.quota(.cacheRules, tier: planStore.tier(for: zoneId)))
+    }
+
     var body: some View {
         List {
+            PlanRestrictionSection(message: viewModel.errorMessage)
+
+            if viewModel.hasFetchedData && !viewModel.rules.isEmpty {
+                QuotaSection(usage: quota, tier: planStore.tier(for: zoneId))
+            }
+
             if !viewModel.rules.isEmpty {
-                Section(header: Text("Configured Cache Rules (\(viewModel.rules.count))")) {
+                Section(header: Text("Configured Cache Rules (\(viewModel.rules.count))"), footer: RuleOrderFooter(ruleCount: viewModel.rules.count)) {
                     ForEach(viewModel.rules) { rule in
                         CacheRuleCardView(rule: rule) {
                             HapticManager.selection()
                             Task {
-                                await viewModel.toggleRule(rule: rule)
-                                ToastManager.shared.showSuccess(rule.enabled ? LocalizedStringKey("Rule Disabled") : LocalizedStringKey("Rule Enabled"), icon: "bolt.badge.clock")
+                                if await viewModel.setEnabled(zoneId: zoneId, rule: rule, enabled: !rule.enabled) {
+                                    ToastManager.shared.showSuccess(rule.enabled ? LocalizedStringKey("Rule Disabled") : LocalizedStringKey("Rule Enabled"))
+                                }
                             }
                         }
+                        .contentShape(Rectangle())
+                        .onTapGesture { ruleToEdit = rule }
                         .contextMenu {
+                            RuleOrderMenuItems(
+                                canMoveUp: viewModel.canMove(rule.id, by: -1),
+                                canMoveDown: viewModel.canMove(rule.id, by: 1),
+                                onEdit: { ruleToEdit = rule },
+                                onMove: { offset in Task { await viewModel.moveRule(zoneId: zoneId, ruleId: rule.id, by: offset) } }
+                            )
+
+                            Divider()
+
                             Button {
                                 copyToClipboard(rule.expression, toast: "Expression Copied")
                             } label: {
-                                Label("Copy Expression", systemImage: "doc.on.doc")
+                                Label("Copy Expression", systemImage: AppSymbol.copy)
                             }
-                            
+
                             if let desc = rule.description, !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 Button {
                                     copyToClipboard(desc, toast: "Rule Name Copied")
                                 } label: {
-                                    Label("Copy Rule Name", systemImage: "tag")
+                                    Label("Copy Rule Name", systemImage: AppSymbol.copy)
                                 }
                             }
-                            
+
                             Divider()
-                            
+
                             Button(role: .destructive) {
                                 ruleToDelete = rule
                                 showingDeleteConfirm = true
                                 HapticManager.impact(.medium)
                             } label: {
-                                Label("Delete Rule", systemImage: "trash")
+                                Label("Delete Rule", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 ruleToDelete = rule
                                 showingDeleteConfirm = true
                                 HapticManager.impact(.medium)
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
+                        }
+                        .swipeActions(edge: .leading) {
+                            RuleEditSwipeButton { ruleToEdit = rule }
                         }
                     }
+                    .onMove { source, destination in
+                        Task { await viewModel.moveRules(zoneId: zoneId, from: source, to: destination) }
+                    }
+                    .moveDisabled(viewModel.isReordering)
                 }
             }
         }
@@ -80,7 +109,7 @@ struct CacheRulesView: View {
             isEmpty: viewModel.hasFetchedData && viewModel.rules.isEmpty,
             empty: EmptyStateConfig(
                 title: "No Cache Rules",
-                systemImage: "bolt.badge.clock",
+                systemImage: AppSymbol.cacheRules,
                 description: "You haven't created any custom cache rules yet.",
                 actionTitle: "Add Cache Rule",
                 action: { showingAddSheet = true }
@@ -92,13 +121,18 @@ struct CacheRulesView: View {
                 Button(action: {
                     showingAddSheet = true
                 }) {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
+                .disabled(quota.isFull)
                 .accessibilityLabel("Add Cache Rule")
             }
         }
+        .ruleReorderToolbar(ruleCount: viewModel.rules.count, isDisabled: viewModel.isReordering)
         .sheet(isPresented: $showingAddSheet) {
             AddCacheRuleView(zoneId: zoneId, viewModel: viewModel)
+        }
+        .sheet(item: $ruleToEdit) { rule in
+            AddCacheRuleView(zoneId: zoneId, viewModel: viewModel, editing: rule)
         }
         .confirmationDialog(
             "Delete Cache Rule",
@@ -107,12 +141,12 @@ struct CacheRulesView: View {
         ) {
             if let rule = ruleToDelete {
                 Button("Delete Rule", role: .destructive) {
-                    if let index = viewModel.rules.firstIndex(where: { $0.id == rule.id }) {
-                        viewModel.deleteRule(at: IndexSet(integer: index))
-                        ToastManager.shared.showSuccess("Cache Rule Deleted", icon: "trash.fill")
-                        HapticManager.notification(.success)
+                    Task {
+                        if await viewModel.removeRule(zoneId: zoneId, ruleId: rule.id) {
+                            ToastManager.shared.showSuccess("Cache Rule Deleted")
+                        }
+                        ruleToDelete = nil
                     }
-                    ruleToDelete = nil
                 }
             }
             Button("Cancel", role: .cancel) {
@@ -120,11 +154,13 @@ struct CacheRulesView: View {
             }
         } message: {
             if let rule = ruleToDelete {
-                let ruleName = (rule.description?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { s in s.isEmpty ? nil : s } ?? String(localized: "Untitled Rule")
+                let ruleName = (rule.description?.trimmingCharacters(in: .whitespacesAndNewlines))
+                    .flatMap { s in s.isEmpty ? nil : s } ?? String(localized: "Untitled Rule")
                 Text("Are you sure you want to delete cache rule '\(ruleName)'?")
             }
         }
         .task {
+            await planStore.ensureLoaded(zoneId: zoneId)
             if !viewModel.hasFetchedData {
                 await viewModel.fetchCacheRules()
             }
@@ -137,41 +173,36 @@ struct CacheRulesView: View {
 struct CacheRuleCardView: View {
     let rule: WAFRule
     let onToggle: () -> Void
-    
+
+    private var titleText: Text {
+        if let desc = rule.description, !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return Text(verbatim: desc)
+        }
+        return Text("Unnamed Rule")
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
-                if let desc = rule.description, !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Text(desc)
-                        .font(.body.weight(.medium))
-                } else {
-                    Text("Unnamed Rule")
-                        .font(.body.weight(.medium))
+            HStack(spacing: 8) {
+                IconListRow(
+                    title: titleText,
+                    systemImage: AppIcon.cacheRules.symbol,
+                    isActive: rule.enabled
+                ) {
+                    if let cache = rule.action_parameters?.cache {
+                        Text(cache ? LocalizedStringKey("Eligible for cache") : LocalizedStringKey("Bypass Cache"))
+                            .capsuleBadge(cache ? .accent : .warning)
+                    }
                 }
-                Spacer()
                 Toggle(isOn: Binding(
                     get: { rule.enabled },
                     set: { _ in onToggle() }
-                )) { }
-                .labelsHidden()
+                )) {}
+                    .labelsHidden()
             }
-            
-            Text(verbatim: rule.expression)
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
-                .padding(4)
-                .background(Color(.secondarySystemBackground))
-                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                .lineLimit(2)
-            
-            if let cache = rule.action_parameters?.cache {
-                Text(cache ? LocalizedStringKey("Active") : LocalizedStringKey("Bypass Cache"))
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(cache ? Color.green : Color.orange)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(cache ? Color.green.opacity(0.12) : Color.orange.opacity(0.12)))
-            }
+
+            RuleExpressionText(expression: rule.expression)
+                .padding(.leading, IconSpec.listRow.columnWidth + LayoutSpacing.iconText)
         }
         .padding(.vertical, 2)
     }

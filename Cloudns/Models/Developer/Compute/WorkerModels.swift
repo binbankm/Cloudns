@@ -13,7 +13,7 @@ public struct WorkerScript: Codable, Identifiable, Equatable, Hashable, Sendable
     public let compatibilityDate: String?
     public let routes: [String]?
     public let cronTriggers: [String]?
-    
+
     enum CodingKeys: String, CodingKey {
         case id_field = "id"
         case id_name = "id_name"
@@ -25,7 +25,7 @@ public struct WorkerScript: Codable, Identifiable, Equatable, Hashable, Sendable
         case routes
         case cronTriggers = "cron_triggers"
     }
-    
+
     public init(id: String, modifiedOn: String? = "2024-01-01T00:00:00Z", usageModel: String? = "bundled", routes: [String]? = ["example.com/*"]) {
         self.id_field = id
         self.id_name = id
@@ -37,7 +37,6 @@ public struct WorkerScript: Codable, Identifiable, Equatable, Hashable, Sendable
         self.routes = routes
         self.cronTriggers = []
     }
-    
 }
 
 public struct WorkerModuleItem: Identifiable, Hashable, Codable, Sendable {
@@ -46,7 +45,7 @@ public struct WorkerModuleItem: Identifiable, Hashable, Codable, Sendable {
     public let code: String
     public let isMain: Bool
     public let contentType: String?
-    
+
     public init(name: String, code: String, isMain: Bool = false, contentType: String? = nil) {
         self.name = name
         self.code = code
@@ -60,12 +59,25 @@ public struct WorkerScriptContentResult: Equatable, Sendable {
     public let modules: [WorkerModuleItem]
     public let mainModuleName: String?
     public let isMultiModule: Bool
-    
-    public init(rawCode: String, modules: [WorkerModuleItem] = [], mainModuleName: String? = nil) {
+    /// `true` when the script uses the legacy service-worker syntax (uploaded via `body_part`).
+    public let isServiceWorker: Bool
+    /// `true` when the script contains non-text parts (e.g. WebAssembly) that cannot be safely
+    /// round-tripped through the text editor. Saving from the app is blocked in that case.
+    public let hasBinaryModules: Bool
+
+    public init(
+        rawCode: String,
+        modules: [WorkerModuleItem] = [],
+        mainModuleName: String? = nil,
+        isServiceWorker: Bool = false,
+        hasBinaryModules: Bool = false
+    ) {
         self.rawCode = rawCode
         self.modules = modules
         self.mainModuleName = mainModuleName
         self.isMultiModule = modules.count > 1
+        self.isServiceWorker = isServiceWorker
+        self.hasBinaryModules = hasBinaryModules
     }
 }
 
@@ -80,7 +92,7 @@ public struct WorkerBinding: Codable, Identifiable, Equatable, Sendable {
     public let queueName: String?
     public let service: String?
     public let environment: String?
-    
+
     public init(
         name: String,
         type: String = "plain_text",
@@ -102,7 +114,7 @@ public struct WorkerBinding: Codable, Identifiable, Equatable, Sendable {
         self.service = service
         self.environment = environment
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case name, type, service, environment
         case namespaceId = "namespace_id"
@@ -111,7 +123,6 @@ public struct WorkerBinding: Codable, Identifiable, Equatable, Sendable {
         case queueName = "queue_name"
         case text
     }
-    
 }
 
 public struct WorkerSecret: Codable, Identifiable, Equatable, Sendable {
@@ -119,24 +130,17 @@ public struct WorkerSecret: Codable, Identifiable, Equatable, Sendable {
     public let name: String
     public let type: String
     public let modifiedOn: String?
-    
+
     public init(name: String, type: String = "secret_text", modifiedOn: String? = "2024-01-01T00:00:00Z") {
         self.name = name
         self.type = type
         self.modifiedOn = modifiedOn
     }
-    
+
     enum CodingKeys: String, CodingKey {
         case name, type
         case modifiedOn = "modified_on"
     }
-    
-}
-
-public struct WorkerCustomRoute: Codable, Identifiable, Equatable, Sendable {
-    public let id: String
-    public let pattern: String
-    public let script: String?
 }
 
 public struct WorkerCustomDomain: Codable, Identifiable, Equatable, Sendable {
@@ -145,13 +149,13 @@ public struct WorkerCustomDomain: Codable, Identifiable, Equatable, Sendable {
     public let zoneName: String?
     public let zoneId: String?
     public let service: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case id, hostname, service
         case zoneName = "zone_name"
         case zoneId = "zone_id"
     }
-    
+
     public init(id: String, hostname: String, zoneName: String? = nil, zoneId: String? = nil, service: String? = nil) {
         self.id = id
         self.hostname = hostname
@@ -159,7 +163,6 @@ public struct WorkerCustomDomain: Codable, Identifiable, Equatable, Sendable {
         self.zoneId = zoneId
         self.service = service
     }
-    
 }
 
 public struct WorkerSubdomain: Codable, Equatable, Sendable {
@@ -172,19 +175,18 @@ public struct WorkerSchedule: Codable, Identifiable, Equatable, Sendable {
     public let cron: String
     public let createdOn: String?
     public let modifiedOn: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case cron
         case createdOn = "created_on"
         case modifiedOn = "modified_on"
     }
-    
+
     public init(cron: String, createdOn: String? = nil, modifiedOn: String? = nil) {
         self.cron = cron
         self.createdOn = createdOn
         self.modifiedOn = modifiedOn
     }
-    
 }
 
 public struct WorkerSchedulesResult: Codable, Sendable {
@@ -199,7 +201,7 @@ public struct WorkerTailSession: Codable, Sendable {
     public let id: String
     public let url: String
     public let expiresAt: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case id, url
         case expiresAt = "expires_at"
@@ -214,7 +216,7 @@ public struct TailTraceItem: Codable, Identifiable, Sendable {
     public let event: TailEventInfo?
     public let logs: [TailLog]?
     public let exceptions: [TailException]?
-    
+
     enum CodingKeys: String, CodingKey {
         case outcome, scriptName, eventTimestamp, event, logs, exceptions
     }
@@ -235,7 +237,7 @@ public struct TailLog: Codable, Identifiable, Sendable {
     public let level: String?
     public let timestamp: Int?
     public let message: [JSONValue]?
-    
+
     enum CodingKeys: String, CodingKey {
         case level, timestamp, message
     }
@@ -246,7 +248,7 @@ public struct TailException: Codable, Identifiable, Sendable {
     public let name: String?
     public let message: String?
     public let timestamp: Int?
-    
+
     enum CodingKeys: String, CodingKey {
         case name, message, timestamp
     }
@@ -284,9 +286,9 @@ public indirect enum JSONValue: Codable, Sendable, Equatable {
         switch self {
         case .string(let value): try container.encode(value)
         case .number(let value): try container.encode(value)
-        case .bool(let value):   try container.encode(value)
-        case .null:              try container.encodeNil()
-        case .array(let value):  try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .null: try container.encodeNil()
+        case .array(let value): try container.encode(value)
         case .object(let value): try container.encode(value)
         }
     }
@@ -313,25 +315,6 @@ public indirect enum JSONValue: Codable, Sendable, Equatable {
     }
 }
 
-public struct WorkerZoneRoute: Codable, Identifiable, Equatable, Sendable {
-    public let id: String
-    public let pattern: String
-    public let script: String?
-    public let requestLimitFailOpen: Bool?
-    
-    enum CodingKeys: String, CodingKey {
-        case id, pattern, script
-        case requestLimitFailOpen = "request_limit_fail_open"
-    }
-    
-    public init(id: String, pattern: String, script: String?, requestLimitFailOpen: Bool? = nil) {
-        self.id = id
-        self.pattern = pattern
-        self.script = script
-        self.requestLimitFailOpen = requestLimitFailOpen
-    }
-}
-
 // MARK: - Worker Deployment Models
 
 public struct WorkerDeployment: Codable, Identifiable, Equatable, Sendable {
@@ -347,7 +330,9 @@ public struct WorkerDeployment: Codable, Identifiable, Equatable, Sendable {
     public let annotations: WorkerDeploymentAnnotations?
     public let compatibilityDate: String?
     public let usageModel: String?
-    
+    /// Versions (and their traffic split) that make up this deployment.
+    public let versions: [WorkerDeploymentVersion]?
+
     enum CodingKeys: String, CodingKey {
         case id_field = "id"
         case uuid
@@ -360,8 +345,14 @@ public struct WorkerDeployment: Codable, Identifiable, Equatable, Sendable {
         case annotations
         case compatibilityDate = "compatibility_date"
         case usageModel = "usage_model"
+        case versions
     }
-    
+
+    /// The version receiving the largest share of traffic in this deployment; used as the rollback target.
+    public var primaryVersionId: String? {
+        versions?.max(by: { ($0.percentage ?? 0) < ($1.percentage ?? 0) })?.versionId
+    }
+
     public init(
         id: String,
         number: Int? = 1,
@@ -381,8 +372,9 @@ public struct WorkerDeployment: Codable, Identifiable, Equatable, Sendable {
         self.annotations = annotations
         self.compatibilityDate = "2024-01-01"
         self.usageModel = "bundled"
+        self.versions = nil
     }
-    
+
     public var displaySource: String {
         guard let s = source, !s.isEmpty else { return "Dashboard" }
         switch s.lowercased() {
@@ -394,21 +386,35 @@ public struct WorkerDeployment: Codable, Identifiable, Equatable, Sendable {
         default: return s.capitalized
         }
     }
-    
 }
 
 public struct WorkerDeploymentAnnotations: Codable, Equatable, Sendable {
     public let message: String?
     public let triggeredBy: String?
-    
+
     enum CodingKeys: String, CodingKey {
         case message = "workers/message"
         case triggeredBy = "workers/triggered_by"
     }
-    
+
     public init(message: String? = nil, triggeredBy: String? = nil) {
         self.message = message
         self.triggeredBy = triggeredBy
+    }
+}
+
+public struct WorkerDeploymentVersion: Codable, Equatable, Sendable {
+    public let versionId: String?
+    public let percentage: Double?
+
+    enum CodingKeys: String, CodingKey {
+        case versionId = "version_id"
+        case percentage
+    }
+
+    public init(versionId: String?, percentage: Double?) {
+        self.versionId = versionId
+        self.percentage = percentage
     }
 }
 

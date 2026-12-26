@@ -1,112 +1,78 @@
 import SwiftUI
 
 // MARK: - EdgeLatencyTestView
-// Apple HIG Compliant Edge Latency & Jitter Benchmark
 
+/// Edge latency: several HEAD probes to a host, with average, spread, jitter and loss.
 struct EdgeLatencyTestView: View {
     @StateObject private var viewModel = EdgeLatencyViewModel()
     @FocusState private var isFieldFocused: Bool
-    
+
     var body: some View {
         List {
-            // 1. Input & Rounds Section
+            ToolHeaderSection(
+                tool: .edgeLatency,
+                detail: "Sends consecutive HTTP HEAD probes to measure response latency, jitter, and failed probes."
+            )
             Section {
-                HStack(spacing: 8) {
-                    Image(systemName: "speedometer")
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                    
-                    TextField("https://example.com", text: $viewModel.latencyHostInput)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($isFieldFocused)
-                        .font(.body.monospacedDigit())
-                        .submitLabel(.go)
-                        .onSubmit {
-                            performTest()
-                        }
-                    
-                    if !viewModel.latencyHostInput.isEmpty {
-                        Button {
-                            viewModel.latencyHostInput = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Input")
+                ToolQueryField(
+                    prompt: "https://example.com",
+                    text: $viewModel.latencyHostInput,
+                    systemImage: AppSymbol.Tool.latency,
+                    focus: $isFieldFocused,
+                    onSubmit: performTest
+                )
+                Stepper(value: $viewModel.latencyRounds, in: 3 ... 10) {
+                    HStack(spacing: LayoutSpacing.iconText) {
+                        ListRowIcon(icon: AppSymbol.timer)
+                        Text("Test Rounds: \(viewModel.latencyRounds)")
                     }
                 }
-                
-                Stepper("Test Rounds: \(viewModel.latencyRounds)", value: $viewModel.latencyRounds, in: 3...10)
-                    .font(.subheadline)
-                    .onChange(of: viewModel.latencyRounds) { _ in
-                        HapticManager.selection()
-                    }
-                
-                Button {
-                    performTest()
-                } label: {
-                    HStack(spacing: 6) {
-                        if viewModel.isLatencyLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "bolt.horizontal.fill")
-                        }
-                        Text(viewModel.isLatencyLoading ? LocalizedStringKey("Testing Consecutive Pings…") : LocalizedStringKey("Start Latency & Jitter Benchmark"))
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-                .disabled(viewModel.latencyHostInput.trimmingCharacters(in: .whitespaces).isEmpty || viewModel.isLatencyLoading)
+                ToolRunButton(
+                    title: "Start Latency & Jitter Benchmark",
+                    runningTitle: "Testing Edge Latency…",
+                    systemImage: AppSymbol.hyperdrive,
+                    isRunning: viewModel.isLoading,
+                    isDisabled: viewModel.latencyHostInput.trimmingCharacters(in: .whitespaces).isEmpty,
+                    action: performTest
+                )
             } header: {
                 Text("Target Host")
-            } footer: {
-                Text("Sends consecutive HTTP/HTTPS HEAD probes to measure edge latency, round-trip time jitter & packet consistency.")
             }
-            
-            if viewModel.isLatencyLoading {
+
+            if viewModel.isLoading && viewModel.latencyResult == nil {
                 Section {
-                    HStack {
-                        Spacer()
-                        ProgressView("Testing Edge Latency…")
-                            .padding(.vertical, 8)
-                        Spacer()
-                    }
+                    ToolLoadingRow(message: "Testing Edge Latency…")
                 }
             } else if let result = viewModel.latencyResult {
-                // 2. Metrics Hero Section
                 Section("Latency & Jitter Summary") {
                     metricsRows(result: result)
                 }
-                
-                // 3. Protocol Info Section
-                Section("Edge Protocol & Server") {
-                    protocolRows(result: result)
+                if result.serverHeader != nil || result.isCloudflareEdge {
+                    Section("Edge Protocol & Server") {
+                        protocolRows(result: result)
+                    }
                 }
-                
-                // 4. Round Breakdown Section
                 Section("Round-by-Round Breakdown (\(result.pings.count))") {
                     roundsRows(result: result)
                 }
-            } else if let error = viewModel.latencyError {
-                Section("Error") {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(verbatim: error)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                    }
-                }
+            } else if let error = viewModel.errorMessage {
+                ToolErrorSection(message: error)
+            } else if !viewModel.isLoading {
+                ToolEmptyHint(text: "Enter a URL to measure how quickly its edge answers from where you are now.")
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
+        // A result belongs to the host and round count it was measured with.
+        .onChange(of: viewModel.latencyHostInput) { _ in
+            viewModel.latencyResult = nil
+            viewModel.errorMessage = nil
+        }
+        .onChange(of: viewModel.latencyRounds) { _ in
+            HapticManager.selection()
+            viewModel.latencyResult = nil
+            viewModel.errorMessage = nil
+        }
         .refreshable {
             if !viewModel.latencyHostInput.isEmpty {
                 await viewModel.testLatency()
@@ -115,106 +81,94 @@ struct EdgeLatencyTestView: View {
         .navigationTitle("Edge Latency Test")
         .navigationBarTitleDisplayMode(.inline)
     }
-    
+
     private func performTest() {
         isFieldFocused = false
-        HapticManager.impact(.light)
         Task { await viewModel.testLatency() }
     }
-    
-    // MARK: - 2. Metrics Rows
+
+    // MARK: - Summary
+
     @ViewBuilder
     private func metricsRows(result: EdgeLatencyResult) -> some View {
-        HStack {
-            Text("Average Latency")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text("\(result.avgMs.formatted(.number.precision(.fractionLength(1)))) ms")
-                .font(.subheadline.weight(.bold).monospacedDigit())
-                .foregroundStyle(.green)
+        metricRow(
+            "Average Latency",
+            value: Text("\(milliseconds(result.avgMs)) ms"),
+            tone: StatusTone.rating(result.avgMs, successBelow: 50, warningBelow: 120)
+        )
+        metricRow("Min / Max Latency", value: Text("\(milliseconds(result.minMs)) ms / \(milliseconds(result.maxMs)) ms"))
+        if result.pings.filter(\.isSuccess).count > 1 {
+            metricRow(
+                "Jitter",
+                value: Text(verbatim: "±\(milliseconds(result.jitterMs)) ms"),
+                tone: StatusTone.rating(result.jitterMs, successBelow: 10, warningBelow: 30)
+            )
+        } else {
+            // One answered probe has no spread; a jitter of 0 would be invented precision.
+            metricRow("Jitter", value: Text(verbatim: "—"))
         }
-        
-        HStack {
-            Text("Min / Max Latency")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text("\(result.minMs.formatted(.number.precision(.fractionLength(1)))) ms / \(result.maxMs.formatted(.number.precision(.fractionLength(1)))) ms")
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.primary)
-        }
-        
-        HStack {
-            Text("Jitter")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text("±\(result.jitterMs.formatted(.number.precision(.fractionLength(1)))) ms")
-                .font(.subheadline.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.orange)
-        }
-        
-        HStack {
-            Text("Packet Loss")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text((result.packetLossPercent / 100.0), format: .percent.precision(.fractionLength(0)))
-                .font(.subheadline.weight(.bold).monospacedDigit())
-                .foregroundStyle(result.packetLossPercent == 0 ? Color.green : Color.red)
+        // HTTP probes that got no answer — not ICMP packet loss.
+        metricRow(
+            "Failed Probes",
+            value: Text(verbatim: failedProbesText(result)),
+            tone: result.packetLossPercent == 0 ? .success : .error
+        )
+    }
+
+    /// A "label — value" row whose value is colored by its rating, or secondary when unrated.
+    private func metricRow(_ title: LocalizedStringKey, value: Text, tone: StatusTone? = nil) -> some View {
+        LabeledContent {
+            value
+                .font(.subheadline.weight(tone == nil ? .regular : .semibold).monospacedDigit())
+                .foregroundStyle(tone.map { AnyShapeStyle($0.textColor) } ?? AnyShapeStyle(.secondary))
+        } label: {
+            Text(title)
         }
     }
-    
-    // MARK: - 3. Protocol Rows
+
+    private func failedProbesText(_ result: EdgeLatencyResult) -> String {
+        let failed = result.pings.filter { !$0.isSuccess }.count
+        let percent = (result.packetLossPercent / 100.0).formatted(.percent.precision(.fractionLength(0)))
+        return "\(failed)/\(result.pings.count) • \(percent)"
+    }
+
+    private func milliseconds(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(1)))
+    }
+
+    // MARK: - Protocol
+
     @ViewBuilder
     private func protocolRows(result: EdgeLatencyResult) -> some View {
-        HStack {
-            Text("Protocol")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Text(result.httpProtocol)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.green)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.green.opacity(0.12)))
-        }
-        
-        if !result.serverHeader.isEmpty {
-            HStack {
-                Text("Server Banner")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(result.serverHeader)
-                    .font(.subheadline.monospaced())
-                    .foregroundStyle(.primary)
+        if result.isCloudflareEdge {
+            LabeledContent {
+                CapsuleBadge("Cloudflare Edge", tone: .accent)
+            } label: {
+                Text("Network")
             }
         }
+        if let server = result.serverHeader, !server.isEmpty {
+            LabeledValueRow(title: "Server Banner", value: server, isTechnical: true)
+        }
     }
-    
-    // MARK: - 4. Rounds Rows
+
+    // MARK: - Rounds
+
     @ViewBuilder
     private func roundsRows(result: EdgeLatencyResult) -> some View {
         ForEach(result.pings) { ping in
-            HStack {
-                Text("Round \(ping.id)")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.secondary)
-                
-                Spacer()
-                
+            LabeledContent {
                 if ping.isSuccess {
-                    Text("\(ping.latencyMs.formatted(.number.precision(.fractionLength(1)))) ms")
+                    Text("\(milliseconds(ping.latencyMs)) ms • HTTP \(ping.httpStatus)")
                         .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(ping.latencyMs < 50 ? Color.green : (ping.latencyMs < 120 ? Color.orange : Color.red))
+                        .foregroundStyle(StatusTone.rating(ping.latencyMs, successBelow: 50, warningBelow: 120).textColor)
                 } else {
                     Text("Failed")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.red)
+                        .foregroundStyle(StatusTone.error.textColor)
                 }
+            } label: {
+                Text("Round \(ping.id)")
             }
         }
     }

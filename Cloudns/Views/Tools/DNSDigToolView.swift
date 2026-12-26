@@ -1,187 +1,169 @@
 import SwiftUI
 
 // MARK: - DNSDigToolView
-// Apple HIG Compliant 1.1.1.1 DNS Resolver Query & Global Benchmark
 
+/// DNS lookup over 1.1.1.1 (with optional DNSSEC check), or a latency benchmark of public resolvers.
 struct DNSDigToolView: View {
+    /// What the run button does.
+    private enum QueryMode: Hashable {
+        case singleResolver
+        case benchmark
+    }
+
     @StateObject private var viewModel = DNSDigViewModel()
     @FocusState private var isFieldFocused: Bool
-    @State private var queryMode = 0 // 0: Single (1.1.1.1), 1: Benchmark
-    
+    @State private var queryMode = QueryMode.singleResolver
+
     var body: some View {
         List {
-            // 1. Query Configuration Section
+            ToolHeaderSection(
+                tool: .dnsDig,
+                detail: "Queries the 1.1.1.1 resolver with optional DNSSEC validation, or benchmarks six public resolvers."
+            )
             Section {
+                ToolQueryField(
+                    prompt: "e.g. example.com",
+                    text: $viewModel.domainInput,
+                    systemImage: AppSymbol.domain,
+                    focus: $isFieldFocused,
+                    onSubmit: startQuery
+                )
+
                 Picker("Query Mode", selection: $queryMode) {
-                    Text("1.1.1.1 Edge Query").tag(0)
-                    Text("Multi-Resolver Benchmark").tag(1)
+                    Text("1.1.1.1 Edge Query").tag(QueryMode.singleResolver)
+                    Text("Multi-Resolver Benchmark").tag(QueryMode.benchmark)
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: queryMode) { _ in
                     HapticManager.selection()
+                    viewModel.errorMessage = nil
                 }
-                
-                HStack(spacing: 8) {
-                    Image(systemName: "globe")
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                    
-                    TextField("e.g. example.com", text: $viewModel.domainInput)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($isFieldFocused)
-                        .font(.body.monospacedDigit())
-                        .submitLabel(.search)
-                        .onSubmit {
-                            startQuery()
-                        }
-                    
-                    if !viewModel.domainInput.isEmpty {
-                        Button {
-                            viewModel.domainInput = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Domain")
+
+                // The record type drives both modes, so it stays visible (and editable) in both.
+                ToolMenuPickerRow(
+                    title: "Record Type",
+                    systemImage: AppSymbol.dnsRecords,
+                    selection: $viewModel.selectedRecordType,
+                    options: viewModel.recordTypes
+                ) { type in
+                    Text(verbatim: type)
+                }
+
+                if queryMode == .singleResolver {
+                    FeatureToggleRow(
+                        title: "DNSSEC Validation",
+                        icon: AppSymbol.dnssec,
+                        settingId: nil,
+                        isOn: viewModel.dnssecEnabled
+                    ) {
+                        viewModel.dnssecEnabled = $0
+                        viewModel.dnsResult = nil
                     }
                 }
-                
-                if queryMode == 0 {
-                    HStack {
-                        Text("Record Type")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        
-                        Spacer()
-                        
-                        Picker("Record Type", selection: $viewModel.selectedRecordType) {
-                            ForEach(viewModel.recordTypes, id: \.self) { type in
-                                Text(type).tag(type)
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .labelsHidden()
-                    }
-                    
-                    Toggle("DNSSEC Validation", isOn: $viewModel.dnssecEnabled)
-                }
-                
-                Button {
-                    isFieldFocused = false
-                    HapticManager.impact(.light)
-                    startQuery()
-                } label: {
-                    HStack(spacing: 8) {
-                        if viewModel.isDnsLoading || viewModel.isBenchmarkLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "magnifyingglass")
-                        }
-                        Text(viewModel.isDnsLoading || viewModel.isBenchmarkLoading ? LocalizedStringKey("Querying Resolvers…") : (queryMode == 0 ? LocalizedStringKey("Query 1.1.1.1 Resolver") : LocalizedStringKey("Benchmark 5 Resolvers")))
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-                .disabled(viewModel.domainInput.trimmingCharacters(in: .whitespaces).isEmpty || viewModel.isDnsLoading || viewModel.isBenchmarkLoading)
+
+                ToolRunButton(
+                    title: queryMode == .singleResolver ? "Query 1.1.1.1 Resolver" : "Benchmark 6 Resolvers",
+                    runningTitle: "Querying Resolvers…",
+                    systemImage: AppSymbol.search,
+                    isRunning: viewModel.isLoading,
+                    isDisabled: viewModel.domainInput.trimmingCharacters(in: .whitespaces).isEmpty,
+                    action: startQuery
+                )
             } header: {
                 Text("Query Configuration")
-            } footer: {
-                Text("Queries 1.1.1.1 Anycast edge resolver with optional DNSSEC verification or benchmarks worldwide public resolvers.")
             }
-            
-            // 2. Results Sections
-            if queryMode == 0 {
-                if viewModel.isDnsLoading {
+
+            if queryMode == .singleResolver {
+                if viewModel.isLoading && viewModel.dnsResult == nil {
                     Section {
-                        HStack {
-                            Spacer()
-                            ProgressView("Resolving DNS Records…")
-                                .padding(.vertical, 8)
-                            Spacer()
-                        }
+                        ToolLoadingRow(message: "Resolving DNS Records…")
                     }
                 } else if let result = viewModel.dnsResult {
                     Section("Resolved Answers (\(result.answers.count))") {
-                        HStack {
-                            Text("Resolver Engine")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            if result.isDNSSECValidated {
-                                Text("DNSSEC Validated")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(.green)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(Color.green.opacity(0.12)))
+                        LabeledContent {
+                            HStack(spacing: 6) {
+                                Text(verbatim: "1.1.1.1")
+                                    .font(.subheadline.monospacedDigit())
+                                    .displayValue()
+                                CapsuleBadge(text: Text("\(result.latencyMs.formatted(.number.precision(.fractionLength(1)))) ms"), tone: .accent)
                             }
-                            Text("\(result.latencyMs.formatted(.number.precision(.fractionLength(1)))) ms")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.tint)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .background(Capsule().fill(Color.accentColor.opacity(0.12)))
+                        } label: {
+                            Text("Resolver Engine")
                         }
-                        
-                        if result.answers.isEmpty {
-                            Text("No DNS records found for this query.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
+
+                        if result.isDNSSECValidated {
+                            ToolStatusLine(tone: .success, text: Text("DNSSEC Validated"))
+                        } else if viewModel.dnssecEnabled {
+                            // Asked for validation and did not get it: say so instead of
+                            // looking exactly like the toggle was off.
+                            ToolStatusLine(tone: .warning, text: Text("DNSSEC Not Validated"))
+                        }
+
+                        if result.status != 0 {
+                            ToolStatusLine(tone: .error, text: dnsStatusText(result.status))
+                        } else if result.answers.isEmpty {
+                            InlineEmptyRow("No DNS records found for this query.")
                         } else {
                             ForEach(result.answers) { item in
                                 DNSAnswerRowView(item: item)
                             }
                         }
-                        
-                        Button {
-                            HapticManager.impact(.light)
-                            viewModel.showingRFCExport = true
-                        } label: {
-                            Label("View Raw RFC 1035 Output", systemImage: "terminal")
-                                .font(.subheadline)
+
+                        if !result.rawResponseRFC.isEmpty {
+                            FeatureButtonRow(
+                                title: "View Raw RFC 1035 Output",
+                                icon: AppSymbol.tabTools,
+                                trailing: { EmptyView() }
+                            ) {
+                                viewModel.showingRFCExport = true
+                            }
                         }
                     }
                 }
             } else {
-                if viewModel.isBenchmarkLoading {
-                    Section("Benchmarking Public Resolvers…") {
-                        HStack(spacing: 8) {
-                            ProgressView()
-                                .controlSize(.small)
-                            Text("Probing Cloudflare, Google, Quad9, OpenDNS…")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                        }
+                if viewModel.isLoading && viewModel.benchmarkResult == nil {
+                    Section {
+                        ToolLoadingRow(message: "Benchmarking Public Resolvers…")
                     }
                 } else if let result = viewModel.benchmarkResult, !result.items.isEmpty {
-                    Section(header: Text("Resolver Latency Comparison"), footer: Text("Ranked by lowest response time.")) {
+                    Section {
                         ForEach(Array(result.items.enumerated()), id: \.element.id) { index, item in
                             benchmarkRow(item, rank: index + 1)
                         }
+                    } header: {
+                        Text("Resolver Latency Comparison")
+                    } footer: {
+                        FeatureFooter(text: "Ranked by lowest response time. Failed resolvers are listed last.")
                     }
                 }
             }
-            
-            if let error = viewModel.dnsError {
-                Section("Error") {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(verbatim: error)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                    }
-                }
+
+            if let error = viewModel.errorMessage {
+                ToolErrorSection(message: error)
+            } else if !viewModel.isLoading
+                && (queryMode == .singleResolver ? viewModel.dnsResult == nil : viewModel.benchmarkResult == nil) {
+                // Per mode: a result in the other mode must not leave this one blank.
+                ToolEmptyHint(
+                    text: queryMode == .singleResolver
+                        ? "Enter a domain, pick a record type, then run the query."
+                        : "Enter a domain, pick a record type, then benchmark the public resolvers."
+                )
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
+        // Results belong to the input and record type they were queried with.
+        .onChange(of: viewModel.domainInput) { _ in
+            viewModel.dnsResult = nil
+            viewModel.benchmarkResult = nil
+            viewModel.errorMessage = nil
+        }
+        .onChange(of: viewModel.selectedRecordType) { _ in
+            HapticManager.selection()
+            viewModel.dnsResult = nil
+            viewModel.benchmarkResult = nil
+            viewModel.errorMessage = nil
+        }
         .refreshable {
             if !viewModel.domainInput.isEmpty {
                 startQuery()
@@ -190,139 +172,119 @@ struct DNSDigToolView: View {
         .navigationTitle("DNS Dig Query")
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $viewModel.showingRFCExport) {
-            Group {
-                if let result = viewModel.dnsResult {
-                    NavigationStack {
-                        ScrollView {
-                            Text(result.rawResponseRFC)
-                                .font(.caption.monospaced())
-                                .padding(16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        .navigationTitle("RFC BIND Output")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Done") { viewModel.showingRFCExport = false }
-                            }
-                            ToolbarItem(placement: .primaryAction) {
-                                Button {
-                                    copyToClipboard(result.rawResponseRFC, toast: "RFC Output Copied")
-                                } label: {
-                                    Image(systemName: "doc.on.doc")
-                                }
-                                .accessibilityLabel("Copy RFC Output")
-                            }
-                        }
+            rfcExportSheet
+        }
+    }
+
+    /// Raw answers in BIND form, in the same list template as every other sheet.
+    private var rfcExportSheet: some View {
+        let raw = viewModel.dnsResult?.rawResponseRFC ?? ""
+        return NavigationStack {
+            List {
+                Section("Preview") {
+                    ToolMonospacedPreviewRow(text: raw, emptyText: "No records to export.")
+                }
+            }
+            .listStyle(.insetGrouped)
+            .navigationTitle("RFC BIND Output")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { viewModel.showingRFCExport = false }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        copyToClipboard(raw, toast: "RFC Output Copied")
+                    } label: {
+                        Image(systemName: AppSymbol.copy)
                     }
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                    .disabled(raw.isEmpty)
+                    .accessibilityLabel("Copy RFC Output")
                 }
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
     }
-    
+
     @ViewBuilder
-    private func benchmarkRow(_ item: DNSBenchmarkItem, rank: Int? = nil) -> some View {
-        HStack(spacing: 12) {
-            if let rank = rank {
-                Text("\(rank)")
-                    .font(.body.weight(.bold).monospacedDigit())
-                    .foregroundStyle(rank == 1 ? Color.yellow : Color.secondary)
-                    .frame(width: 20)
-            }
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(verbatim: item.resolverName)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                Text(verbatim: item.resolverIP)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
-            
-            Spacer()
-            
-            if item.status == "OK", let lat = item.latencyMs {
-                let badgeColor = rank == 1 ? Color.green : Color.blue
-                Text("\(lat.formatted(.number.precision(.fractionLength(1)))) ms")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(badgeColor)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(badgeColor.opacity(0.12)))
+    private func benchmarkRow(_ item: DNSBenchmarkItem, rank: Int) -> some View {
+        IconListRow(
+            title: Text(verbatim: item.resolverName),
+            subtitle: Text(verbatim: benchmarkSubtitle(item, rank: rank)),
+            systemImage: AppSymbol.dnsRecords,
+            tone: rank == 1 && item.isSuccess ? .success : nil
+        ) {
+            if let latency = item.latencyMs {
+                CapsuleBadge(
+                    text: Text("\(latency.formatted(.number.precision(.fractionLength(1)))) ms"),
+                    tone: rank == 1 ? .success : .accent
+                )
             } else {
-                Text("TIMEOUT")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.red)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.red.opacity(0.12)))
+                Text("Failed")
+                    .capsuleBadge(.error)
             }
         }
-        .padding(.vertical, 2)
         .contextMenu {
             Button {
                 copyToClipboard(item.resolverIP, toast: "IP Copied")
             } label: {
-                Label("Copy Resolver IP", systemImage: "doc.on.doc")
+                Label("Copy Resolver IP", systemImage: AppSymbol.copy)
+            }
+            if !item.resolvedRecords.isEmpty {
+                Button {
+                    copyToClipboard(item.resolvedRecords.joined(separator: "\n"), toast: "Record Data Copied")
+                } label: {
+                    Label("Copy Resolved IPs", systemImage: AppSymbol.copy)
+                }
             }
         }
     }
-    
+
+    private func benchmarkSubtitle(_ item: DNSBenchmarkItem, rank: Int) -> String {
+        let head = item.isSuccess ? "#\(rank) • \(item.resolverIP)" : item.resolverIP
+        guard let first = item.resolvedRecords.first else { return head }
+        return "\(head) • \(first)"
+    }
+
+    /// DNS response codes worth naming; anything else is shown as its number.
+    private func dnsStatusText(_ status: Int) -> Text {
+        switch status {
+        case 2: return Text("Server failure (SERVFAIL)")
+        case 3: return Text("No such domain (NXDOMAIN)")
+        case 5: return Text("Query refused (REFUSED)")
+        default: return Text("DNS query failed with status \(status)")
+        }
+    }
+
     private func startQuery() {
+        isFieldFocused = false
         Task {
-            if queryMode == 0 {
+            if queryMode == .singleResolver {
                 await viewModel.queryDNS()
             } else {
-                await viewModel.runDNSBenchmark()
+                await viewModel.runBenchmark()
             }
         }
     }
 }
 
-// MARK: - DNSAnswerRowView (Inlined & Cohesive)
+// MARK: - DNSAnswerRowView
 
+/// One DNS answer: type, TTL and owner name as the label (the owner differs from the query
+/// along a CNAME chain), the data as the copyable value.
 struct DNSAnswerRowView: View {
     let item: DNSAnswerItem
-    
+
+    private var ownerName: String {
+        item.name.hasSuffix(".") ? String(item.name.dropLast()) : item.name
+    }
+
     var body: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Text(item.typeName)
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(.indigo)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.indigo.opacity(0.12)))
-            
-            Text(verbatim: item.data)
-                .font(.body.monospaced())
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-            
-            Spacer()
-            
-            Text("TTL \(item.ttl)s")
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
-            
-            Button {
-                copyToClipboard(item.data, toast: "Record Data Copied")
-            } label: {
-                Image(systemName: "doc.on.doc")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Copy \(item.typeName) record: \(item.data)")
-        }
-        .padding(.vertical, 2)
-        .contextMenu {
-            Button {
-                copyToClipboard(item.data, toast: "Data Copied")
-            } label: {
-                Label("Copy Record Data", systemImage: "doc.on.doc")
-            }
-        }
+        ToolKeyValueRow(
+            label: Text(verbatim: "\(item.typeName) • TTL \(item.ttl)s\n\(ownerName)"),
+            value: item.data,
+            toast: "Record Data Copied"
+        )
     }
 }

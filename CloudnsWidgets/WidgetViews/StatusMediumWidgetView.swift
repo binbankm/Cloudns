@@ -5,85 +5,76 @@ import WidgetKit
 
 public struct StatusMediumWidgetView: View {
     let snapshot: CFStatusWidgetSnapshot
-    
-    public init(snapshot: CFStatusWidgetSnapshot) {
+
+    /// The timeline entry's date, used to show how old the data is.
+    let referenceDate: Date
+
+    public init(snapshot: CFStatusWidgetSnapshot, referenceDate: Date) {
         self.snapshot = snapshot
+        self.referenceDate = referenceDate
     }
-    
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            // Header
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Image(systemName: "cloud.fill")
-                    .font(.body.weight(.bold))
-                    .foregroundStyle(.orange)
-                
-                Text("Cloudflare Global Status")
-                    .font(.headline.weight(.bold))
-                    .foregroundStyle(.primary)
-                
-                Spacer()
-                
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(statusColor)
-                        .frame(width: 8, height: 8)
-                    Text(LocalizedStringKey(snapshot.isOperational ? "Operational" : snapshot.indicator.capitalized))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(statusColor)
-                }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(statusColor.opacity(0.12))
-                .clipShape(Capsule())
+                WidgetMediumHeader(
+                    icon: AppSymbol.cloud,
+                    name: String(localized: "Cloudflare Global Status", bundle: .widgetResources),
+                    subtitle: nil
+                )
+                Spacer(minLength: 4)
+                WidgetBadge(
+                    title: Text(
+                        LocalizedStringKey(snapshot.isOperational ? "Operational" : snapshot.indicator.capitalized),
+                        bundle: .widgetResources
+                    ),
+                    tint: statusColor
+                )
             }
-            
+
             Divider()
-            
-            // Status Info Body
-            HStack(alignment: .center, spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(statusColor.opacity(0.15))
-                        .frame(width: 44, height: 44)
-                    Image(systemName: snapshot.isOperational ? "checkmark.shield.fill" : "exclamationmark.triangle.fill")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(statusColor)
-                }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(snapshot.description)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                    
-                    if let incident = snapshot.latestIncidentTitle, !incident.isEmpty {
-                        Text(incident)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    } else {
-                        Text("All 330+ Global Data Centers Operational")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
+
+            HStack(alignment: .center, spacing: 12) {
+                Image(systemName: snapshot.isOperational ? AppSymbol.dnssec : AppSymbol.warning)
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(statusColor)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Group {
+                        if snapshot.isOperational {
+                            Text("All Systems Operational", bundle: .widgetResources)
+                        } else {
+                            Text(verbatim: snapshot.description)
+                        }
                     }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.8)
+
+                    Group {
+                        if let incident = snapshot.latestIncidentTitle, !incident.isEmpty {
+                            Text(verbatim: incident)
+                                .lineLimit(2)
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .minimumScaleFactor(0.8)
+
+                    WidgetFreshnessLabel(lastUpdated: snapshot.lastUpdated, now: referenceDate, kind: .status)
                 }
-                
-                Spacer()
+
+                Spacer(minLength: 0)
             }
         }
-        .padding(14)
+        .widgetContentPadding(14)
+        .widgetTextSizeLimit()
         .widgetURL(URL(string: "cloudns://tools/status"))
     }
-    
+
     private var statusColor: Color {
-        switch snapshot.indicator.lowercased() {
-        case "none": return .green
-        case "minor": return .yellow
-        case "major": return .orange
-        case "critical": return .red
-        default: return .green
-        }
+        CFStatusColor.color(for: snapshot.indicator)
     }
 }

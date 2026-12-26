@@ -1,229 +1,241 @@
-import SwiftUI
 import Charts
+import SwiftUI
 
 // MARK: - DashboardZoneTrafficChartView
-// Apple HIG Compliant Interactive Swift Chart with Haptic Scrubbing
+
+/// 24 h fleet traffic across the account's active domains, under the same section header as the
+/// rest of the dashboard (cache-rate capsule in the header's trailing slot). With no data (or
+/// while loading, or after a failure with nothing cached) it collapses to the shared one-row
+/// status card so it never takes half the screen; with data it expands to the interactive chart.
 
 struct DashboardZoneTrafficChartView: View {
     @ObservedObject var viewModel: DashboardViewModel
-    @ObservedObject private var themeManager = ThemeManager.shared
     @State private var selectedPoint: FleetHourlyMetric?
-    
-    private var accentColor: Color {
-        themeManager.currentColor.color
+    @Environment(\.themeAccent) private var accent
+
+    /// Nothing to draw: the request finished without points, or every point is zero.
+    private var hasNoData: Bool {
+        viewModel.fleetAnalyticsSettled && !viewModel.isFetchingFleetAnalytics
+            && (viewModel.fleetMetrics.isEmpty || viewModel.fleetMetricsAllZero)
     }
-    
+
+    private var isLoading: Bool {
+        viewModel.fleetMetrics.isEmpty && !viewModel.fleetAnalyticsSettled
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            // Header: Title, Live Cache Rate Badge
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "globe.americas.fill")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.blue)
-                        
-                        Text("Zone Traffic Analytics (24h)")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                    }
-                    
-                    Spacer()
-                    
-                    // Live Cache Rate Badge
-                    if viewModel.averageCacheHitRate24h > 0 {
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(Color.green)
-                                .frame(width: 6, height: 6)
-                            
-                            Text("\(viewModel.averageCacheHitRate24h.formatted(.percent.precision(.fractionLength(1)))) Cache")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.green)
-                        }
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.green.opacity(0.12))
-                        .clipShape(Capsule())
-                    }
+        VStack(alignment: .leading, spacing: LayoutSpacing.headerToContent) {
+            SectionHeaderBar(title: "Zone Traffic Analytics (24h)") {
+                // Live cache rate, as the standard status capsule badge.
+                if !isLoading, !hasNoData, viewModel.averageCacheHitRate24h > 0 {
+                    CapsuleBadge(
+                        text: Text(
+                            "\(viewModel.averageCacheHitRate24h.formatted(.percent.precision(.fractionLength(1)))) Cache"
+                        ),
+                        tone: .success,
+                        systemImage: StatusTone.success.symbol
+                    )
                 }
-                
-                // Big Metric Value Display with Selected Scrubbing Value
+            }
+            content
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading {
+            DashboardStatusRow(title: Text("Loading Analytics…"), systemImage: AppSymbol.traffic) {
+                ProgressView()
+            }
+        } else if hasNoData, viewModel.fleetAnalyticsFailed {
+            DashboardStatusRow(
+                title: Text("Couldn't load this section. Pull to refresh."),
+                systemImage: AppSymbol.traffic,
+                tone: .warning
+            ) {
+                Button("Try Again") {
+                    HapticManager.selection()
+                    viewModel.fetchFleetAnalytics()
+                }
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(.tint)
+            }
+        } else if hasNoData {
+            DashboardStatusRow(title: Text("No Traffic Data"), systemImage: AppSymbol.traffic)
+        } else {
+            chartCard
+        }
+    }
+
+    private var chartCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                // Big metric value, with the scrubbed point's time as a capsule while scrubbing.
                 HStack(alignment: .lastTextBaseline, spacing: 8) {
                     Text(currentDisplayValue)
-                        .font(.title.weight(.bold))
+                        .font(.title3.weight(.semibold).monospacedDigit())
                         .foregroundStyle(.primary)
-                        .monospacedDigit()
-                    
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+
                     if selectedPoint == nil {
                         Text("Total (24h)")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(.secondary)
                     }
-                    
+
                     Spacer()
-                    
+
                     if let selected = selectedPoint {
-                        let themeColor = metricColor(viewModel.selectedChartMetric)
-                        HStack(spacing: 4) {
-                            Circle()
-                                .fill(themeColor)
-                                .frame(width: 6, height: 6)
-                            Text(selected.timeString)
-                                .font(.caption2.monospacedDigit().weight(.semibold))
-                                .foregroundStyle(.primary)
-                        }
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(themeColor.opacity(0.14))
-                        .clipShape(Capsule())
+                        CapsuleBadge(verbatim: selected.timeString, tone: .neutral)
                     }
                 }
-                
-                // Metric Picker Tabs
+
                 Picker("Metric", selection: $viewModel.selectedChartMetric) {
                     ForEach(DashboardChartMetric.allCases) { metric in
                         Text(LocalizedStringKey(metric.title)).tag(metric)
                     }
                 }
                 .pickerStyle(.segmented)
+                .onChange(of: viewModel.selectedChartMetric) { _ in
+                    selectedPoint = nil
+                }
             }
-            
-            // Swift Chart Body
+
             chartBodyView
                 .frame(height: 160)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text("Zone Traffic Analytics (24h)"))
+                .accessibilityValue(Text(verbatim: currentDisplayValue))
         }
-        .padding(16)
-        .background(Color(uiColor: .secondarySystemGroupedBackground))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.5)
-        )
+        .padding(LayoutSpacing.cardPadding)
+        .adaptiveCardSurface()
     }
-    
+
     @ViewBuilder
     private var chartBodyView: some View {
-        if viewModel.fleetMetrics.isEmpty {
-            VStack(spacing: 8) {
-                Spacer()
-                ProgressView()
-                Text("Loading Analytics…")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
+        let metrics = viewModel.fleetMetrics
+        let themeColor = metricColor(viewModel.selectedChartMetric)
+
+        Chart {
+            ForEach(metrics) { item in
+                let value = valueForMetric(item, metric: viewModel.selectedChartMetric)
+
+                // Area Glow
+                AreaMark(
+                    x: .value("Time", item.date),
+                    y: .value("Value", value)
+                )
+                .interpolationMethod(.catmullRom)
+                .foregroundStyle(
+                    LinearGradient(
+                        colors: [
+                            themeColor.opacity(0.32),
+                            themeColor.opacity(0.06),
+                            .clear
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+
+                // Main Line
+                LineMark(
+                    x: .value("Time", item.date),
+                    y: .value("Value", value)
+                )
+                .interpolationMethod(.catmullRom)
+                .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
+                .foregroundStyle(themeColor)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            let metrics = viewModel.fleetMetrics
-            let themeColor = metricColor(viewModel.selectedChartMetric)
-            
-            Chart {
-                ForEach(metrics) { item in
-                    let value = valueForMetric(item, metric: viewModel.selectedChartMetric)
-                    
-                    // Area Glow
-                    AreaMark(
-                        x: .value("Time", item.date),
-                        y: .value("Value", value)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [
-                                themeColor.opacity(0.32),
-                                themeColor.opacity(0.06),
-                                .clear
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    
-                    // Main Line
-                    LineMark(
-                        x: .value("Time", item.date),
-                        y: .value("Value", value)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
-                    .foregroundStyle(themeColor)
-                }
-                
-                // Scrubbing Rule Mark
-                if let selected = selectedPoint {
-                    let selectedVal = valueForMetric(selected, metric: viewModel.selectedChartMetric)
-                    
-                    RuleMark(x: .value("Selected", selected.date))
-                        .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
-                        .foregroundStyle(themeColor.opacity(0.6))
-                    
-                    PointMark(
-                        x: .value("Selected", selected.date),
-                        y: .value("SelectedValue", selectedVal)
-                    )
-                    .symbolSize(45)
-                    .foregroundStyle(themeColor)
-                }
+
+            // Scrubbing Rule Mark
+            if let selected = selectedPoint {
+                let selectedVal = valueForMetric(selected, metric: viewModel.selectedChartMetric)
+
+                RuleMark(x: .value("Selected", selected.date))
+                    .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                    .foregroundStyle(themeColor.opacity(0.6))
+
+                PointMark(
+                    x: .value("Selected", selected.date),
+                    y: .value("SelectedValue", selectedVal)
+                )
+                .symbolSize(45)
+                .foregroundStyle(themeColor)
             }
-            .animation(.easeInOut(duration: 0.28), value: viewModel.selectedChartMetric)
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
-                        .foregroundStyle(Color(.separator).opacity(0.3))
-                    AxisValueLabel(
-                        format: DateFormatters.chartXAxisHourly,
-                        collisionResolution: .greedy
-                    )
-                    .font(.caption2.weight(.medium).monospacedDigit())
-                    .foregroundStyle(Color(.tertiaryLabel))
-                }
+        }
+        .animation(.easeInOut(duration: 0.28), value: viewModel.selectedChartMetric)
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5, dash: [2, 2]))
+                    .foregroundStyle(Color(.separator).opacity(0.3))
+                AxisValueLabel(
+                    format: DateFormatters.chartXAxisHourly,
+                    collisionResolution: .greedy
+                )
+                .font(.caption2.weight(.medium).monospacedDigit())
+                .foregroundStyle(.secondary)
             }
-            .chartYAxis {
-                AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
-                    AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
-                        .foregroundStyle(Color(.separator).opacity(0.2))
-                    AxisValueLabel {
-                        if let dVal = value.as(Double.self) {
-                            Text(MetricFormatters.compactNumber(dVal))
-                                .font(.caption2.weight(.medium).monospacedDigit())
-                                .foregroundStyle(Color(.tertiaryLabel))
-                        }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading, values: .automatic(desiredCount: 3)) { value in
+                AxisGridLine(stroke: StrokeStyle(lineWidth: 0.5))
+                    .foregroundStyle(Color(.separator).opacity(0.2))
+                AxisValueLabel {
+                    if let dVal = value.as(Double.self) {
+                        Text(axisLabel(dVal))
+                            .font(.caption2.weight(.medium).monospacedDigit())
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
-            .chartOverlay { proxy in
-                GeometryReader { geo in
-                    Rectangle()
-                        .fill(Color.clear)
-                        .contentShape(Rectangle())
-                        .gesture(
-                            DragGesture(minimumDistance: 0)
-                                .onChanged { drag in
-                                    let frame = geo[proxy.plotAreaFrame]
-                                    let locationX = drag.location.x - frame.origin.x
-                                    guard locationX >= 0, locationX <= frame.width else { return }
-                                    
-                                    if let date = proxy.value(atX: locationX, as: Date.self) {
-                                        // Find closest point by date
-                                        if let closest = metrics.min(by: { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }) {
-                                            if closest != selectedPoint {
-                                                HapticManager.selection()
-                                                selectedPoint = closest
-                                            }
+        }
+        .chartOverlay { proxy in
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(Color.clear)
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture(minimumDistance: 0)
+                            .onChanged { drag in
+                                let frame = geo[proxy.plotAreaFrame]
+                                let locationX = drag.location.x - frame.origin.x
+                                guard locationX >= 0, locationX <= frame.width else { return }
+
+                                if let date = proxy.value(atX: locationX, as: Date.self) {
+                                    // Find closest point by date
+                                    let closest = metrics.min {
+                                        abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date))
+                                    }
+                                    if let closest {
+                                        if closest != selectedPoint {
+                                            HapticManager.selection()
+                                            selectedPoint = closest
                                         }
                                     }
                                 }
-                                .onEnded { _ in
-                                    selectedPoint = nil
-                                }
-                        )
-                }
+                            }
+                            .onEnded { _ in
+                                selectedPoint = nil
+                            }
+                    )
             }
         }
     }
-    
+
     // MARK: - Helpers
+
+    /// Y-axis labels in the metric's own unit (bandwidth as bytes, not a bare compact number).
+    private func axisLabel(_ value: Double) -> String {
+        switch viewModel.selectedChartMetric {
+        case .requests, .threats:
+            return MetricFormatters.compactNumber(value)
+        case .bandwidth:
+            return ByteCountFormatter.string(fromByteCount: Int64(value), countStyle: .binary)
+        }
+    }
+
     private func valueForMetric(_ item: FleetHourlyMetric, metric: DashboardChartMetric) -> Double {
         switch metric {
         case .requests:
@@ -234,15 +246,15 @@ struct DashboardZoneTrafficChartView: View {
             return item.threats
         }
     }
-    
+
+    /// Requests and bandwidth follow the theme colour; threats keep the fixed error tone.
     private func metricColor(_ metric: DashboardChartMetric) -> Color {
         switch metric {
-        case .requests: return .blue
-        case .bandwidth: return .purple
-        case .threats: return .red
+        case .requests, .bandwidth: return accent
+        case .threats: return StatusTone.error.fillColor
         }
     }
-    
+
     private var currentDisplayValue: String {
         if let selected = selectedPoint {
             switch viewModel.selectedChartMetric {
@@ -254,7 +266,7 @@ struct DashboardZoneTrafficChartView: View {
                 return Int(selected.threats).formatted()
             }
         }
-        
+
         switch viewModel.selectedChartMetric {
         case .requests:
             return MetricFormatters.compactNumber(viewModel.totalFleetRequests24h)

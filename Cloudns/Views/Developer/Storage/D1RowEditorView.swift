@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - D1RowEditorView
+
 // Apple HIG Compliant Cloudflare D1 SQL Row Editor & Insert Form
 
 struct D1RowEditorView: View {
@@ -37,62 +38,47 @@ struct D1RowEditorView: View {
         NavigationStack {
             Form {
                 if let rowid = existingRow?["_rowid_"] {
-                    Section("Internal Identifier") {
-                        HStack {
-                            Text("rowid")
-                                .font(.body)
-                                .foregroundStyle(.secondary)
-                            Spacer()
-                            Text(verbatim: rowid)
-                                .font(.body.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
+                    Section {
+                        LabeledValueRow(title: "Internal Identifier", value: rowid, isTechnical: true)
                     }
                 }
 
                 if editableColumns.isEmpty {
                     Section {
-                        Text("No editable columns detected.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
+                        InlineEmptyRow("No editable columns detected.")
                     }
                 } else {
                     Section {
                         ForEach(editableColumns) { col in
-                            VStack(alignment: .leading, spacing: 6) {
-                                HStack {
-                                    Text(verbatim: col.name)
-                                        .font(.subheadline.weight(.semibold))
+                            VStack(alignment: .leading, spacing: LayoutSpacing.textStack) {
+                                // Type (and primary-key marker) sit above the field they describe.
+                                HStack(spacing: 6) {
                                     if col.isPrimaryKey {
-                                        Image(systemName: "key.fill")
-                                            .font(.caption2)
-                                            .foregroundStyle(.orange)
+                                        Image(systemName: AppSymbol.key)
+                                            .font(.caption)
+                                            .foregroundStyle(.tint)
+                                            .accessibilityHidden(true)
                                     }
                                     Spacer()
                                     Text(verbatim: col.type)
-                                        .font(.caption2.monospaced())
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color(.secondarySystemFill))
-                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                        .capsuleBadge(.neutral)
                                 }
-                                
-                                TextField(
-                                    "Value",
+
+                                // Column names are user data, so the label is the verbatim name;
+                                // NULL values were already mapped to blank in init.
+                                LabeledFormField(
+                                    title: LocalizedStringKey(col.name),
                                     text: Binding(
                                         get: { fieldValues[col.name] ?? "" },
                                         set: { fieldValues[col.name] = $0 }
-                                    )
+                                    ),
+                                    keyboard: .asciiCapable, isTechnical: true
                                 )
-                                .font(.body.monospaced())
-                                .keyboardType(.asciiCapable)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
                                 .submitLabel(.done)
-                                
+
                                 if let dflt = col.defaultValue, !dflt.isEmpty, dflt != "NULL" && dflt != "<null>" {
                                     Text("Default: \(dflt)")
-                                        .font(.caption2)
+                                        .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
                             }
@@ -101,23 +87,13 @@ struct D1RowEditorView: View {
                     } header: {
                         Text(isNewRow ? LocalizedStringKey("New Row Values") : LocalizedStringKey("Edit Column Values"))
                     } footer: {
-                        Text("Leave blank to use column defaults. Values are escaped before saving.")
+                        FeatureFooter(text: "Leave blank to use column defaults. Values are escaped before saving.")
                     }
                 }
 
-                if let err = viewModel.errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+                PlanAwareErrorSection(message: viewModel.errorMessage)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissible()
             .navigationTitle(isNewRow ? LocalizedStringKey("Insert Row") : LocalizedStringKey("Edit Row"))
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
@@ -133,7 +109,6 @@ struct D1RowEditorView: View {
                         Button(isNewRow ? LocalizedStringKey("Insert") : LocalizedStringKey("Save")) {
                             saveRow()
                         }
-                        .fontWeight(.semibold)
                     }
                 }
             }
@@ -153,11 +128,11 @@ struct D1RowEditorView: View {
             } else {
                 success = false
             }
-            
+
             await MainActor.run {
                 isSaving = false
                 if success {
-                    ToastManager.shared.showSuccess(isNewRow ? LocalizedStringKey("Row Inserted") : LocalizedStringKey("Row Updated"), icon: "checkmark.circle.fill")
+                    ToastManager.shared.showSuccess(isNewRow ? LocalizedStringKey("Row Inserted") : LocalizedStringKey("Row Updated"))
                     HapticManager.notification(.success)
                     dismiss()
                 } else {

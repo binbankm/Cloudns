@@ -1,129 +1,58 @@
 import SwiftUI
 
 // MARK: - WhoisToolView
-// Apple HIG Compliant RDAP & WHOIS Domain Lifecycle Directory
 
+/// WHOIS / RDAP lookup: registrar, lifecycle dates, registry statuses and nameservers of a domain.
 struct WhoisToolView: View {
     @StateObject private var viewModel = WhoisViewModel()
     @FocusState private var isFieldFocused: Bool
-    
-    let presets = ["cloudflare.com", "apple.com", "github.com", "google.com"]
-    
+
+    private let presets = ["cloudflare.com", "apple.com", "github.com", "google.com"]
+
     var body: some View {
         List {
-            // 1. Query & Presets Section
-            Section {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.blue)
-                        .accessibilityHidden(true)
-                    
-                    TextField("example.com", text: $viewModel.domainInput)
-                        .keyboardType(.URL)
-                        .font(.body.monospacedDigit())
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .focused($isFieldFocused)
-                        .submitLabel(.search)
-                        .onSubmit {
-                            performLookup()
-                        }
-                    
-                    if !viewModel.domainInput.isEmpty {
-                        Button {
-                            viewModel.domainInput = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear Input")
-                    }
+            ToolHeaderSection(
+                tool: .whois,
+                detail: "Queries RDAP registries for registrar and lifecycle dates, with a DNS delegation fallback."
+            )
+            inputSection
+            if viewModel.isLoading && viewModel.info == nil {
+                Section {
+                    ToolLoadingRow(message: "Querying Whois Database…")
                 }
-                
-                // Quick Presets
-                ScrollView(.horizontal) {
-                    HStack(spacing: 8) {
-                        ForEach(presets, id: \.self) { preset in
-                            Button {
-                                viewModel.domainInput = preset
-                                performLookup()
-                            } label: {
-                                Text(preset)
-                                    .font(.caption.weight(.medium).monospacedDigit())
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(Color.blue.opacity(0.12))
-                                    .foregroundStyle(.blue)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .scrollIndicators(.hidden)
-                
-                Button {
-                    performLookup()
-                } label: {
-                    HStack(spacing: 6) {
-                        if viewModel.isLoading {
-                            ProgressView()
-                                .controlSize(.small)
-                        } else {
-                            Image(systemName: "globe")
-                        }
-                        Text(viewModel.isLoading ? LocalizedStringKey("Querying RDAP…") : LocalizedStringKey("Query WHOIS Directory"))
-                            .fontWeight(.semibold)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .center)
-                }
-                .disabled(viewModel.domainInput.trimmingCharacters(in: .whitespaces).isEmpty || viewModel.isLoading)
-            } header: {
-                Text("Domain / Hostname")
-            } footer: {
-                Text("Queries global RDAP (Registration Data Access Protocol) and authoritative WHOIS directories for registrar lifecycle dates.")
-            }
-            
-            if let info = viewModel.info {
-                // 2. Registration Hero Section
+            } else if let info = viewModel.info {
                 Section("Domain Registration") {
                     registrationRows(info: info)
                 }
-                
-                // 3. Domain Statuses Section
+                if info.dnsProvider != nil
+                    || (info.registrar == nil && info.created == nil && info.expires == nil) {
+                    // DNS-delegation fallback (or a registry record without registration
+                    // details) must not read as a complete registration record.
+                    ToolEmptyHint(text: "Registration details were not available from RDAP; showing DNS delegation only.")
+                }
                 if !info.statuses.isEmpty {
                     Section("Registry Statuses (\(info.statuses.count))") {
                         statusesRows(info: info)
                     }
                 }
-                
-                // 4. Nameservers Section
                 if !info.nameservers.isEmpty {
                     Section("Authoritative Nameservers (\(info.nameservers.count))") {
                         nameserversRows(info: info)
                     }
                 }
             } else if let error = viewModel.errorMessage {
-                Section("Error") {
-                    HStack(spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundStyle(.red)
-                        Text(verbatim: error)
-                            .font(.subheadline)
-                            .foregroundStyle(.red)
-                    }
-                }
+                ToolErrorSection(message: error)
+            } else if !viewModel.isLoading {
+                ToolEmptyHint(text: "Enter a domain, or tap an example, to look up its registrar and expiry date.")
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
-        .listState(
-            isLoading: viewModel.isLoading && viewModel.info == nil,
-            loadingMessage: "Querying Whois Database…"
-        )
+        .keyboardDismissible()
+        // A record belongs to the domain it was looked up for.
+        .onChange(of: viewModel.domainInput) { _ in
+            viewModel.info = nil
+            viewModel.errorMessage = nil
+        }
         .refreshable {
             if !viewModel.domainInput.isEmpty {
                 await viewModel.performLookup()
@@ -132,137 +61,102 @@ struct WhoisToolView: View {
         .navigationTitle("WHOIS & RDAP")
         .navigationBarTitleDisplayMode(.inline)
     }
-    
+
+    private var inputSection: some View {
+        Section {
+            ToolQueryField(
+                prompt: "example.com",
+                text: $viewModel.domainInput,
+                systemImage: AppSymbol.Tool.whois,
+                focus: $isFieldFocused,
+                onSubmit: performLookup
+            )
+            ToolPresetChips(presets: presets, selected: viewModel.domainInput) { preset in
+                viewModel.domainInput = preset
+                performLookup()
+            }
+            ToolRunButton(
+                title: "Query WHOIS Directory",
+                runningTitle: "Querying RDAP…",
+                systemImage: AppSymbol.domain,
+                isRunning: viewModel.isLoading,
+                isDisabled: viewModel.domainInput.trimmingCharacters(in: .whitespaces).isEmpty,
+                action: performLookup
+            )
+        } header: {
+            Text("Domain / Hostname")
+        }
+    }
+
     private func performLookup() {
         isFieldFocused = false
-        HapticManager.impact(.light)
         Task { await viewModel.performLookup() }
     }
-    
-    // MARK: - 2. Registration Rows
+
+    // MARK: - Registration
+
     @ViewBuilder
     private func registrationRows(info: WhoisInfo) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("Domain Name")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                Text(info.domain)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-            }
-            
-            Spacer()
-            
-            if let reg = info.registrar {
-                Text(reg)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.blue)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.blue.opacity(0.12)))
-            }
+        LabeledValueRow(title: "Domain Name", value: info.domain, isTechnical: true)
+        if let registrar = info.registrar {
+            LabeledValueRow(title: "Registrar", value: registrar)
         }
-        .contextMenu {
-            Button {
-                copyToClipboard(info.domain, toast: "Domain Copied")
-            } label: {
-                Label("Copy Domain Name", systemImage: "doc.on.doc")
-            }
+        if let dnsProvider = info.dnsProvider {
+            LabeledValueRow(title: "DNS Provider", value: dnsProvider)
         }
-        
         if let created = info.created {
-            HStack {
-                Text("Created Date")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(created.displayFormatted(date: .abbreviated, time: .shortened))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.primary)
-            }
+            LabeledValueRow(title: "Created Date", value: created.displayFormatted(date: .abbreviated, time: .shortened))
         }
         if let updated = info.updated {
-            HStack {
-                Text("Updated Date")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(updated.displayFormatted(date: .abbreviated, time: .shortened))
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.primary)
-            }
+            LabeledValueRow(title: "Updated Date", value: updated.displayFormatted(date: .abbreviated, time: .shortened))
         }
         if let expires = info.expires {
-            HStack {
-                Text("Expiration Date")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer()
+            LabeledContent {
                 VStack(alignment: .trailing, spacing: 4) {
-                    Text(expires.displayFormatted(date: .abbreviated, time: .shortened))
+                    Text(verbatim: expires.displayFormatted(date: .abbreviated, time: .shortened))
                         .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.primary)
-                    
-                    let days = Calendar.current.dateComponents([.day], from: Date(), to: expires).day ?? 0
-                    if days > 0 {
-                        Text("\(days) Days Remaining")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(days > 30 ? .green : .red)
-                    } else {
-                        Text("Expired")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.red)
-                    }
+                        .displayValue()
+                    expiryBadge(for: expires)
                 }
+            } label: {
+                Text("Expiration Date")
             }
         }
     }
-    
-    // MARK: - 3. Statuses Rows
+
+    private func expiryBadge(for expires: Date) -> some View {
+        let days = Int(ceil(expires.timeIntervalSinceNow / 86400))
+        if days > 0 {
+            return CapsuleBadge(text: Text("\(days) Days Remaining"), tone: days > 30 ? .success : .warning)
+        }
+        return CapsuleBadge("Expired", tone: .error)
+    }
+
+    // MARK: - Statuses
+
     @ViewBuilder
     private func statusesRows(info: WhoisInfo) -> some View {
         ForEach(info.statuses, id: \.self) { status in
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(Color.blue)
-                    .frame(width: 6, height: 6)
-                Text(verbatim: status)
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.primary)
-            }
+            ToolCopyValueRow(
+                value: status,
+                systemImage: AppSymbol.rules,
+                toast: "Status Copied",
+                copyMenuTitle: "Copy Status"
+            )
         }
     }
-    
-    // MARK: - 4. Nameservers Rows
+
+    // MARK: - Nameservers
+
     @ViewBuilder
     private func nameserversRows(info: WhoisInfo) -> some View {
-        ForEach(info.nameservers, id: \.self) { ns in
-            HStack {
-                Image(systemName: "server.rack")
-                    .font(.caption)
-                    .foregroundStyle(.blue)
-                    .accessibilityHidden(true)
-                Text(verbatim: ns.lowercased())
-                    .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.primary)
-                Spacer()
-                Button {
-                    copyToClipboard(ns.lowercased(), toast: "Nameserver Copied")
-                } label: {
-                    Image(systemName: "doc.on.doc")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-            }
-            .contextMenu {
-                Button {
-                    copyToClipboard(ns.lowercased(), toast: "Nameserver Copied")
-                } label: {
-                    Label("Copy Nameserver", systemImage: "doc.on.doc")
-                }
-            }
+        ForEach(info.nameservers, id: \.self) { nameserver in
+            ToolCopyValueRow(
+                value: nameserver.lowercased(),
+                systemImage: AppSymbol.dnsRecords,
+                toast: "Nameserver Copied",
+                copyMenuTitle: "Copy Nameserver"
+            )
         }
     }
 }

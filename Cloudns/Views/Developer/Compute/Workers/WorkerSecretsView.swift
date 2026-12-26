@@ -1,6 +1,7 @@
 import SwiftUI
 
 // MARK: - WorkerSecretsView
+
 // Apple HIG Compliant Cloudflare Worker Plaintext Environment & Encrypted Secret Keyring
 
 struct WorkerSecretsView: View {
@@ -11,13 +12,13 @@ struct WorkerSecretsView: View {
     @State private var variableToEdit: WorkerBinding?
     @State private var itemToDelete: (name: String, isSecret: Bool)?
     @State private var showingDeleteAlert = false
-    
+
     init(accountId: String, scriptName: String) {
         self.accountId = accountId
         self.scriptName = scriptName
         _viewModel = StateObject(wrappedValue: WorkerSecretsViewModel(accountId: accountId, scriptName: scriptName))
     }
-    
+
     var body: some View {
         contentList
             .background(Color(.systemGroupedBackground))
@@ -28,7 +29,7 @@ struct WorkerSecretsView: View {
                     Button {
                         showingAddSheet = true
                     } label: {
-                        Image(systemName: "plus")
+                        Image(systemName: AppSymbol.add)
                     }
                     .accessibilityLabel("Add Variable or Secret")
                 }
@@ -49,7 +50,7 @@ struct WorkerSecretsView: View {
                                 } else {
                                     try await viewModel.deletePlainVariable(name: item.name)
                                 }
-                                ToastManager.shared.showSuccess("Deleted '\(item.name)'", icon: "trash.fill")
+                                ToastManager.shared.showSuccess("Deleted '\(item.name)'")
                                 HapticManager.notification(.success)
                             } catch {
                                 ToastManager.shared.showError("Failed to Delete")
@@ -77,11 +78,12 @@ struct WorkerSecretsView: View {
                 }
             }
     }
-    
+
     @ViewBuilder
     private var contentList: some View {
         List {
             // MARK: - Plaintext Variables
+
             if !viewModel.plainVariables.isEmpty {
                 Section(header: Text("Plaintext Variables (\(viewModel.plainVariables.count))")) {
                     ForEach(viewModel.plainVariables) { item in
@@ -97,41 +99,39 @@ struct WorkerSecretsView: View {
                                 Button {
                                     copyToClipboard(val, toast: "Value Copied")
                                 } label: {
-                                    Label("Copy Value", systemImage: "doc.on.doc")
+                                    Label("Copy Value", systemImage: AppSymbol.copy)
                                 }
                             }
                             Button {
                                 copyToClipboard(item.name, toast: "Key Name Copied")
                             } label: {
-                                Label("Copy Key Name", systemImage: "doc.on.doc")
+                                Label("Copy Key Name", systemImage: AppSymbol.copy)
                             }
                             Button {
                                 variableToEdit = item
                             } label: {
-                                Label("Edit Variable", systemImage: "pencil")
+                                Label("Edit Variable", systemImage: AppSymbol.edit)
                             }
                             Button(role: .destructive) {
                                 itemToDelete = (item.name, false)
                                 showingDeleteAlert = true
                             } label: {
-                                Label("Delete Variable", systemImage: "trash")
+                                Label("Delete Variable", systemImage: AppSymbol.delete)
                             }
                         }
                         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                            Button(role: .destructive) {
+                            ConfirmDeleteSwipeButton {
                                 HapticManager.impact(.medium)
                                 itemToDelete = (item.name, false)
                                 showingDeleteAlert = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
                             }
-                            .tint(.red)
                         }
                     }
                 }
             }
-            
+
             // MARK: - Encrypted Secrets
+
             if !viewModel.secrets.isEmpty {
                 Section(header: Text("Encrypted Secrets (\(viewModel.secrets.count))")) {
                     ForEach(viewModel.secrets) { secret in
@@ -140,24 +140,21 @@ struct WorkerSecretsView: View {
                                 Button {
                                     copyToClipboard(secret.name, toast: "Secret Name Copied")
                                 } label: {
-                                    Label("Copy Secret Name", systemImage: "doc.on.doc")
+                                    Label("Copy Secret Name", systemImage: AppSymbol.copy)
                                 }
                                 Button(role: .destructive) {
                                     itemToDelete = (secret.name, true)
                                     showingDeleteAlert = true
                                 } label: {
-                                    Label("Delete Secret", systemImage: "trash")
+                                    Label("Delete Secret", systemImage: AppSymbol.delete)
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
+                                ConfirmDeleteSwipeButton {
                                     HapticManager.impact(.medium)
                                     itemToDelete = (secret.name, true)
                                     showingDeleteAlert = true
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
                                 }
-                                .tint(.red)
                             }
                     }
                 }
@@ -169,60 +166,33 @@ struct WorkerSecretsView: View {
             loadingMessage: "Loading Variables & Secrets…",
             isEmpty: viewModel.hasFetchedData && viewModel.plainVariables.isEmpty && viewModel.secrets.isEmpty,
             emptyTitle: "No Variables or Secrets",
-            emptySystemImage: "key.fill",
+            emptySystemImage: AppSymbol.key,
             emptyDescription: "Configure plaintext environment variables and encrypted secrets for this Worker.",
             emptyActionTitle: "Add Variable or Secret",
-            emptyAction: { showingAddSheet = true }
+            emptyAction: { showingAddSheet = true },
+            errorMessage: (viewModel.plainVariables.isEmpty && viewModel.secrets.isEmpty)
+                ? viewModel.errorMessage.map { LocalizedStringKey($0) } : nil,
+            retryAction: { Task { await viewModel.fetchSecrets() } }
         )
     }
-    
+
     @ViewBuilder
     private func variableRow(name: String, value: String?, isSecret: Bool) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(
-                icon: isSecret ? "lock.fill" : "textformat",
-                color: isSecret ? .purple : .blue
-            )
-            
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(name)
-                        .font(.body.monospaced().weight(.semibold))
-                        .foregroundStyle(.primary)
-                    
-                    if isSecret {
-                        Text("Secret")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.purple)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.purple.opacity(0.12)))
-                    }
-                }
-                
+        IconListRow(
+            title: Text(verbatim: name),
+            subtitle: isSecret
+                ? Text(verbatim: "••••••••••••••••")
+                : value.flatMap { $0.isEmpty ? nil : Text(verbatim: $0) },
+            systemImage: isSecret ? AppSymbol.lock : AppSymbol.textFormat
+        ) {
+            HStack(spacing: 6) {
                 if isSecret {
-                    Text("••••••••••••••••")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                } else if let txt = value, !txt.isEmpty {
-                    Text(txt)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text("Secret").capsuleBadge(.accent)
+                } else {
+                    RowChevron()
                 }
-            }
-            
-            Spacer()
-            
-            if !isSecret {
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                    .accessibilityHidden(true)
             }
         }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
     }
 }
 
@@ -231,13 +201,13 @@ struct WorkerSecretsView: View {
 struct WorkerAddVariableOrSecretSheetView: View {
     @ObservedObject var viewModel: WorkerSecretsViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var name = ""
     @State private var value = ""
     @State private var isSecret = false
     @State private var isSaving = false
     @State private var errorMessage: String?
-    
+
     var body: some View {
         NavigationStack {
             Form {
@@ -248,37 +218,23 @@ struct WorkerAddVariableOrSecretSheetView: View {
                     }
                     .pickerStyle(.segmented)
                 }
-                
-                Section(header: Text("Configuration")) {
-                    TextField("Name (e.g. API_KEY)", text: $name)
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-                    
+
+                Section {
+                    LabeledFormField(
+                        title: "Name", text: $name,
+                        prompt: "API_KEY", keyboard: .asciiCapable, isTechnical: true, autocapitalization: .characters
+                    )
+
                     if isSecret {
-                        SecureField("Secret Value", text: $value)
-                            .font(.body.monospaced())
+                        LabeledFormField(title: "Secret Value", text: $value, isTechnical: true, isSecure: true)
                     } else {
-                        TextField("Value", text: $value)
-                            .autocorrectionDisabled()
-                            .font(.body.monospaced())
+                        LabeledFormField(title: "Value", text: $value, isTechnical: true)
                     }
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissible()
             .navigationTitle("Add Variable / Secret")
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
@@ -297,7 +253,7 @@ struct WorkerAddVariableOrSecretSheetView: View {
                                 } else {
                                     try await viewModel.savePlainVariable(name: name.trimmingCharacters(in: .whitespaces), value: value)
                                 }
-                                ToastManager.shared.showSuccess(isSecret ? LocalizedStringKey("Secret Saved") : LocalizedStringKey("Variable Saved"), icon: "checkmark.circle.fill")
+                                ToastManager.shared.showSuccess(isSecret ? LocalizedStringKey("Secret Saved") : LocalizedStringKey("Variable Saved"))
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {
@@ -321,45 +277,28 @@ struct WorkerEditVariableSheetView: View {
     @ObservedObject var viewModel: WorkerSecretsViewModel
     let variable: WorkerBinding
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var value: String
     @State private var isSaving = false
     @State private var errorMessage: String?
-    
+
     init(viewModel: WorkerSecretsViewModel, variable: WorkerBinding) {
         self.viewModel = viewModel
         self.variable = variable
         _value = State(initialValue: variable.text ?? "")
     }
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Variable Name")) {
-                    Text(variable.name)
-                        .font(.body.monospaced())
-                        .foregroundStyle(.secondary)
+                Section {
+                    LabeledValueRow(title: "Variable Name", value: variable.name, isTechnical: true)
+                    LabeledFormField(title: "Value", text: $value, isTechnical: true)
                 }
-                
-                Section(header: Text("Value")) {
-                    TextField("Value", text: $value)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-                }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissible()
             .navigationTitle("Edit Variable")
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
@@ -374,7 +313,7 @@ struct WorkerEditVariableSheetView: View {
                             errorMessage = nil
                             do {
                                 try await viewModel.savePlainVariable(name: variable.name, value: value)
-                                ToastManager.shared.showSuccess("Variable Updated", icon: "checkmark.circle.fill")
+                                ToastManager.shared.showSuccess("Variable Updated")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {

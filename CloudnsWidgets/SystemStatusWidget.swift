@@ -5,24 +5,35 @@ import WidgetKit
 
 struct StatusTimelineProvider: TimelineProvider {
     typealias Entry = StatusWidgetEntry
-    
+
     func placeholder(in context: Context) -> StatusWidgetEntry {
-        StatusWidgetEntry(date: Date(), snapshot: .placeholder)
+        StatusWidgetEntry(date: Date(), snapshot: .preview())
     }
-    
+
     func getSnapshot(in context: Context, completion: @escaping (StatusWidgetEntry) -> Void) {
-        let snapshot = WidgetDataStore.shared.loadStatusSnapshot()
-        completion(StatusWidgetEntry(date: Date(), snapshot: snapshot))
+        completion(Self.entry(isPreview: context.isPreview))
     }
-    
+
     func getTimeline(in context: Context, completion: @escaping (Timeline<StatusWidgetEntry>) -> Void) {
-        let snapshot = WidgetDataStore.shared.loadStatusSnapshot()
-        let currentDate = Date()
-        let interval: TimeInterval = snapshot.description.isEmpty ? 5 : 900
-        let nextUpdate = currentDate.addingTimeInterval(interval)
-        let entry = StatusWidgetEntry(date: currentDate, snapshot: snapshot)
-        let timeline = Timeline(entries: [entry], policy: .after(nextUpdate))
-        completion(timeline)
+        WidgetDataStore.shared.recordWidgetRun()
+        let entry = Self.entry(isPreview: false)
+        completion(WidgetFreshness.timeline(hasNotice: entry.notice != nil) { date in
+            StatusWidgetEntry(date: date, snapshot: entry.snapshot, notice: entry.notice)
+        })
+    }
+
+    /// Gallery: sample data. Placed widget: the status the app fetched last, or a notice when there is none
+    /// (never a made-up "All Systems Operational").
+    static func entry(isPreview: Bool) -> StatusWidgetEntry {
+        let store = WidgetDataStore.shared
+        let stored = isPreview ? nil : store.statusSnapshot()
+        let notice = WidgetNotice.forWidget(
+            isPreview: isPreview,
+            isSharingAvailable: store.isSharedContainerAvailable,
+            hasData: stored != nil
+        )
+        let sample = isPreview ? CFStatusWidgetSnapshot.preview() : CFStatusWidgetSnapshot.placeholder
+        return StatusWidgetEntry(date: Date(), snapshot: stored ?? sample, notice: notice)
     }
 }
 
@@ -31,15 +42,22 @@ struct StatusTimelineProvider: TimelineProvider {
 struct StatusWidgetEntry: TimelineEntry {
     let date: Date
     let snapshot: CFStatusWidgetSnapshot
+    var notice: WidgetNotice?
+
+    init(date: Date, snapshot: CFStatusWidgetSnapshot, notice: WidgetNotice? = nil) {
+        self.date = date
+        self.snapshot = snapshot
+        self.notice = notice
+    }
 }
 
 // MARK: - System Status Widget
 
 public struct SystemStatusWidget: Widget {
     public let kind: String = "SystemStatusWidget"
-    
+
     public init() {}
-    
+
     public var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: StatusTimelineProvider()) { entry in
             StatusOverviewEntryView(entry: entry)
@@ -59,20 +77,29 @@ public struct SystemStatusWidget: Widget {
 struct StatusOverviewEntryView: View {
     @Environment(\.widgetFamily) var family
     let entry: StatusWidgetEntry
-    
+
     var body: some View {
+        if let notice = entry.notice {
+            WidgetNoticeView(notice: notice)
+        } else {
+            snapshotView
+        }
+    }
+
+    @ViewBuilder
+    private var snapshotView: some View {
         switch family {
         case .systemSmall:
-            StatusSmallWidgetView(snapshot: entry.snapshot)
+            StatusSmallWidgetView(snapshot: entry.snapshot, referenceDate: entry.date)
                 .widgetBackground()
         case .systemMedium:
-            StatusMediumWidgetView(snapshot: entry.snapshot)
+            StatusMediumWidgetView(snapshot: entry.snapshot, referenceDate: entry.date)
                 .widgetBackground()
         case .accessoryInline:
             StatusAccessoryInlineView(snapshot: entry.snapshot)
                 .accessoryWidgetBackground()
         default:
-            StatusSmallWidgetView(snapshot: entry.snapshot)
+            StatusSmallWidgetView(snapshot: entry.snapshot, referenceDate: entry.date)
                 .widgetBackground()
         }
     }

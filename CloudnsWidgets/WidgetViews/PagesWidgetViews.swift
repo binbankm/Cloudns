@@ -5,98 +5,32 @@ import WidgetKit
 
 public struct PagesSmallWidgetView: View {
     let snapshot: PagesWidgetSnapshot
-    
-    public init(snapshot: PagesWidgetSnapshot) {
+
+    /// The timeline entry's date, used to show how old the data is.
+    let referenceDate: Date
+
+    public init(snapshot: PagesWidgetSnapshot, referenceDate: Date) {
         self.snapshot = snapshot
+        self.referenceDate = referenceDate
     }
-    
+
     public var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            // Header: Pages Icon + Project Name
-            HStack(spacing: 5) {
-                Image(systemName: "doc.text.image.fill")
-                    .font(.caption.bold())
-                    .foregroundStyle(.purple)
-                
-                Text(snapshot.name)
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                
-                Spacer(minLength: 0)
-                
-                Circle()
-                    .fill(Color.green)
-                    .frame(width: 7, height: 7)
+        VStack(alignment: .leading, spacing: 5) {
+            WidgetSmallHeader(
+                icon: AppSymbol.fileImage,
+                name: snapshot.name,
+                dotColor: PagesBuildState(snapshot.latestStatus).color
+            )
+            WidgetFreshnessLabel(lastUpdated: snapshot.lastUpdated, now: referenceDate, kind: .pages)
+
+            VStack(spacing: 0) {
+                PagesMetricRows(snapshot: snapshot, longTitles: false)
             }
-            
-            Spacer(minLength: 0)
-            
-            // 2x2 Metric Grid (Requests, Errors, Branch, Status)
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    metricCard(
-                        title: "Requests",
-                        value: snapshot.formattedRequests,
-                        icon: "arrow.down.circle.fill",
-                        color: .purple
-                    )
-                    
-                    metricCard(
-                        title: "Branch",
-                        value: snapshot.productionBranch,
-                        icon: "arrow.triangle.branch",
-                        color: .blue
-                    )
-                }
-                
-                HStack(spacing: 6) {
-                    metricCard(
-                        title: "Status",
-                        value: snapshot.latestStatus.capitalized,
-                        icon: "checkmark.seal.fill",
-                        color: .green
-                    )
-                    
-                    metricCard(
-                        title: "Errors",
-                        value: "\(snapshot.errors24h)",
-                        icon: "exclamationmark.triangle.fill",
-                        color: snapshot.errors24h > 0 ? .red : .secondary
-                    )
-                }
-            }
+            .dimmedWhenStale(snapshot.lastUpdated, now: referenceDate)
         }
-        .padding(11)
-        .widgetURL(URL(string: "cloudns://developer/pages/\(snapshot.id)"))
-    }
-    
-    @ViewBuilder
-    private func metricCard(title: LocalizedStringKey, value: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            HStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 8))
-                    .foregroundStyle(color)
-                
-                Text(title)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            
-            Text(value)
-                .font(.system(size: 13, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4.5)
-        .background(color.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .widgetContentPadding(12)
+        .widgetTextSizeLimit()
+        .widgetURL(WidgetLink.pages(snapshot.id))
     }
 }
 
@@ -104,126 +38,85 @@ public struct PagesSmallWidgetView: View {
 
 public struct PagesMediumWidgetView: View {
     let snapshot: PagesWidgetSnapshot
-    
-    public init(snapshot: PagesWidgetSnapshot) {
+
+    /// The timeline entry's date, used to show how old the data is.
+    let referenceDate: Date
+
+    public init(snapshot: PagesWidgetSnapshot, referenceDate: Date) {
         self.snapshot = snapshot
+        self.referenceDate = referenceDate
     }
-    
+
     public var body: some View {
-        HStack(spacing: 14) {
-            // Left Column: Project Identity & Subdomain
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    Image(systemName: "doc.text.image.fill")
-                        .font(.body.weight(.bold))
-                        .foregroundStyle(.purple)
-                    
-                    Text(snapshot.name)
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                
-                Text(snapshot.subdomain)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                WidgetMediumHeader(
+                    icon: AppSymbol.fileImage,
+                    name: snapshot.name,
+                    subtitle: snapshot.subdomain.map { Text(verbatim: $0) }
+                )
                 Spacer(minLength: 0)
-                
-                HStack(spacing: 5) {
-                    HStack(spacing: 3) {
-                        Circle()
-                            .fill(Color.green)
-                            .frame(width: 6, height: 6)
-                        Text("Production")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                    
-                    HStack(spacing: 2) {
-                        Image(systemName: "arrow.triangle.branch")
-                            .font(.system(size: 8))
-                        Text(snapshot.productionBranch)
-                            .font(.caption2.weight(.medium))
-                    }
-                    .foregroundStyle(.purple)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 2)
-                    .background(Color.purple.opacity(0.12))
-                    .clipShape(Capsule())
-                }
+                WidgetFreshnessLabel(lastUpdated: snapshot.lastUpdated, now: referenceDate, kind: .pages)
+                WidgetStatusLine(
+                    status: Text("Production", bundle: .widgetResources),
+                    dotColor: PagesBuildState(snapshot.latestStatus).color,
+                    badge: snapshot.productionBranch.map { WidgetBadge(title: Text(verbatim: $0), icon: AppSymbol.routing) }
+                )
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            
+            .frame(width: WidgetMediumLayout.identityWidth, alignment: .leading)
+
             Divider()
-                .padding(.vertical, 2)
-            
-            // Right Column: 2x2 Metric Grid
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    metricTile(
-                        title: "24h Requests",
-                        value: snapshot.formattedRequests,
-                        icon: "arrow.down.circle.fill",
-                        color: .purple
-                    )
-                    
-                    metricTile(
-                        title: "Build Status",
-                        value: snapshot.latestStatus.capitalized,
-                        icon: "checkmark.seal.fill",
-                        color: .green
-                    )
-                }
-                
-                HStack(spacing: 6) {
-                    metricTile(
-                        title: "Prod Branch",
-                        value: snapshot.productionBranch,
-                        icon: "arrow.triangle.branch",
-                        color: .blue
-                    )
-                    
-                    metricTile(
-                        title: "24h Errors",
-                        value: "\(snapshot.errors24h)",
-                        icon: "exclamationmark.triangle.fill",
-                        color: snapshot.errors24h > 0 ? .red : .secondary
-                    )
-                }
+
+            VStack(spacing: 0) {
+                PagesMetricRows(snapshot: snapshot, longTitles: true)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .dimmedWhenStale(snapshot.lastUpdated, now: referenceDate)
         }
-        .padding(12)
-        .widgetURL(URL(string: "cloudns://developer/pages/\(snapshot.id)"))
+        .widgetContentPadding(12)
+        .widgetTextSizeLimit()
+        .widgetURL(WidgetLink.pages(snapshot.id))
     }
-    
-    @ViewBuilder
-    private func metricTile(title: LocalizedStringKey, value: String, icon: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 3) {
-                Image(systemName: icon)
-                    .font(.system(size: 8))
-                    .foregroundStyle(color)
-                
-                Text(title)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            
-            Text(value)
-                .font(.system(size: 14, weight: .bold, design: .rounded))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+}
+
+// MARK: - Shared rows
+
+private struct PagesMetricRows: View {
+    let snapshot: PagesWidgetSnapshot
+    let longTitles: Bool
+
+    var body: some View {
+        WidgetMetricRow(title: longTitles ? "24h Requests" : "Requests", value: snapshot.formattedRequests, icon: AppSymbol.consume)
+        WidgetMetricRow(
+            title: longTitles ? "Build Status" : "Status",
+            localizedValue: PagesBuildState(snapshot.latestStatus).title,
+            icon: AppSymbol.certificate,
+            tint: PagesBuildState(snapshot.latestStatus).color
+        )
+        WidgetMetricRow(title: longTitles ? "Prod Branch" : "Branch", value: snapshot.formattedBranch, icon: AppSymbol.routing, valueIsName: true)
+        WidgetMetricRow(
+            title: longTitles ? "24h Errors" : "Errors",
+            value: snapshot.formattedErrors,
+            icon: AppSymbol.warning,
+            tint: (snapshot.errors24h ?? 0) > 0 ? WidgetStatusColor.error.color : .secondary
+        )
+    }
+}
+
+/// The latest deployment's stage status (Cloudflare `latest_stage.status`) as a word and a colour.
+struct PagesBuildState {
+    let title: LocalizedStringKey
+    let color: Color
+
+    init(_ status: String) {
+        switch status.lowercased() {
+        case "success": (title, color) = ("Success", WidgetStatusColor.success.color)
+        case "failure", "failed": (title, color) = ("Failed", WidgetStatusColor.error.color)
+        case "active": (title, color) = ("In Progress", WidgetStatusColor.warning.color)
+        case "idle": (title, color) = ("Queued", WidgetStatusColor.warning.color)
+        case "canceled": (title, color) = ("Canceled", WidgetStatusColor.inactive.color)
+        case "skipped": (title, color) = ("Skipped", WidgetStatusColor.inactive.color)
+        default: (title, color) = ("Unknown", WidgetStatusColor.inactive.color)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 5)
-        .background(color.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
     }
 }

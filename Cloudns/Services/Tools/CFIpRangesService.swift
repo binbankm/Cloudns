@@ -1,25 +1,45 @@
 import Foundation
 
-/// Protocol defining Cloudflare official IP ranges service
+/// Cloudflare's published IP ranges. The `/ips` endpoint is public, so the tool works signed
+/// out and never sends the account credentials for it.
 protocol CFIpRangesServiceProtocol: Sendable {
-    func getCloudflareIPs() async throws -> ([String], [String])
+    func getCloudflareIPs() async throws -> (ipv4: [String], ipv6: [String])
 }
 
 final class CFIpRangesService: CFIpRangesServiceProtocol {
     static let shared = CFIpRangesService()
-    
-    private let client = HTTPNetworkClient.shared
-    private let factory = AuthenticatedRequestFactory.shared
-    
+
     private init() {}
-    
-    func getCloudflareIPs() async throws -> ([String], [String]) {
-        let request = try factory.createAuthenticatedRequest(path: "ips")
-        struct CFIPsResponse: Codable {
-            let ipv4_cidrs: [String]?
-            let ipv6_cidrs: [String]?
+
+    func getCloudflareIPs() async throws -> (ipv4: [String], ipv6: [String]) {
+        guard let url = URL(string: "https://api.cloudflare.com/client/v4/ips") else {
+            throw APIError.invalidURL
         }
-        let (data, _): (CFIPsResponse?, ResultInfo?) = try await client.performRequest(request)
-        return (data?.ipv4_cidrs ?? [], data?.ipv6_cidrs ?? [])
+        let (data, response) = try await DiagnosticSession.shared.data(from: url)
+        guard let http = response as? HTTPURLResponse, (200 ... 299).contains(http.statusCode) else {
+            throw APIError.invalidResponse
+        }
+        struct IPsResponse: Decodable {
+            struct Result: Decodable {
+                let ipv4Cidrs: [String]?
+                let ipv6Cidrs: [String]?
+
+                enum CodingKeys: String, CodingKey {
+                    case ipv4Cidrs = "ipv4_cidrs"
+                    case ipv6Cidrs = "ipv6_cidrs"
+                }
+            }
+
+            let success: Bool
+            let result: Result?
+        }
+        let decoded = try JSONDecoder().decode(IPsResponse.self, from: data)
+        let ipv4 = decoded.result?.ipv4Cidrs ?? []
+        let ipv6 = decoded.result?.ipv6Cidrs ?? []
+        // An empty answer is a failure, not a successful "no ranges" state.
+        guard decoded.success, !ipv4.isEmpty || !ipv6.isEmpty else {
+            throw APIError.invalidResponse
+        }
+        return (ipv4, ipv6)
     }
 }

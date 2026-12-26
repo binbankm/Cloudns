@@ -1,52 +1,64 @@
 import SwiftUI
 
 // MARK: - PagesVariablesView
+
 // Apple HIG Compliant Cloudflare Pages Environment Variables & Secrets Vault
 
 struct PagesVariablesView: View {
     let accountId: String
     let project: PagesProject
     @State private var selectedEnv = "production" // "production" | "preview"
-    
+    /// Localized "Production" / "Preview" for sentences (the raw value is the API environment key).
+    private var selectedEnvLabel: String {
+        String(localized: String.LocalizationValue(selectedEnv.capitalized))
+    }
+
     // Environment Variables State
     @State private var productionEnvVars: [String: PagesEnvVarValue] = [:]
     @State private var previewEnvVars: [String: PagesEnvVarValue] = [:]
-    
+
     // Sheets & Alerts
     @State private var showingAddVariableSheet = false
     @State private var variableToEdit: (name: String, value: PagesEnvVarValue)?
     @State private var varNameToDelete: String?
     @State private var showingDeleteAlert = false
     @State private var isDeleting = false
-    
+    /// Whole-set PATCHes must start from a fresh fetch: the list snapshot may omit
+    /// `deployment_configs`, and saving from it would delete unseen variables.
+    @State private var isLoadingFresh = true
+    @State private var loadError: String?
+    @State private var hasFreshData = false
+
     init(accountId: String, project: PagesProject) {
         self.accountId = accountId
         self.project = project
         _productionEnvVars = State(initialValue: project.deploymentConfigs?.production?.envVars ?? [:])
         _previewEnvVars = State(initialValue: project.deploymentConfigs?.preview?.envVars ?? [:])
     }
-    
+
     private var currentEnvVars: [String: PagesEnvVarValue] {
         selectedEnv == "production" ? productionEnvVars : previewEnvVars
     }
-    
+
     private var plainVariables: [String: PagesEnvVarValue] {
         currentEnvVars.filter { !$0.value.isSecret }
     }
-    
+
     private var secretVariables: [String: PagesEnvVarValue] {
         currentEnvVars.filter { $0.value.isSecret }
     }
-    
+
     private var prodCount: Int { productionEnvVars.count }
     private var prevCount: Int { previewEnvVars.count }
-    
+
     var body: some View {
         VStack(spacing: 0) {
             envPickerBar
             contentList
         }
         .background(Color(.systemGroupedBackground))
+        .task { await refreshFromServer() }
+        .refreshable { await refreshFromServer() }
         .navigationTitle("Variables & Secrets")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -54,9 +66,10 @@ struct PagesVariablesView: View {
                 Button {
                     showingAddVariableSheet = true
                 } label: {
-                    Image(systemName: "plus")
+                    Image(systemName: AppSymbol.add)
                 }
                 .accessibilityLabel("Add Variable or Secret")
+                .disabled(!hasFreshData)
             }
         }
         .sheet(isPresented: $showingAddVariableSheet) {
@@ -112,11 +125,11 @@ struct PagesVariablesView: View {
             }
         } message: {
             if let name = varNameToDelete {
-                Text("Are you sure you want to delete environment variable '\(name)' from \(selectedEnv.capitalized) environment?")
+                Text("Are you sure you want to delete environment variable '\(name)' from \(selectedEnvLabel) environment?")
             }
         }
     }
-    
+
     @ViewBuilder
     private var envPickerBar: some View {
         Picker("Environment", selection: $selectedEnv) {
@@ -124,17 +137,36 @@ struct PagesVariablesView: View {
             Text("Preview (\(prevCount))").tag("preview")
         }
         .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, LayoutSpacing.page)
         .padding(.vertical, 8)
         .background(Color(.systemGroupedBackground))
         .onChange(of: selectedEnv) { _ in
             HapticManager.selection()
         }
     }
-    
+
     @ViewBuilder
     private var contentList: some View {
         List {
+            // Inline states: a full-screen empty/loading overlay covered the
+            // environment picker, so an empty Production hid Preview entirely.
+            InlineLoadStatusSection(
+                isLoading: isLoadingFresh,
+                hasFetchedData: hasFreshData,
+                errorMessage: hasFreshData ? nil : loadError
+            ) {
+                Task { await refreshFromServer() }
+            }
+            if hasFreshData && currentEnvVars.isEmpty {
+                Section {
+                    InlineEmptyRow("No environment variables or encrypted secrets configured for \(selectedEnvLabel) environment.")
+                    FeatureButtonRow(title: "Add Variable or Secret", icon: AppSymbol.add, trailing: { RowChevron() }) {
+                        showingAddVariableSheet = true
+                    }
+                } header: {
+                    Text("No Variables or Secrets")
+                }
+            }
             if !plainVariables.isEmpty {
                 Section(header: Text("Plaintext Variables (\(plainVariables.count))")) {
                     ForEach(Array(plainVariables.keys.sorted()), id: \.self) { key in
@@ -150,42 +182,39 @@ struct PagesVariablesView: View {
                                 Button {
                                     copyToClipboard(key, toast: "Variable Name Copied")
                                 } label: {
-                                    Label("Copy Name", systemImage: "doc.on.doc")
+                                    Label("Copy Name", systemImage: AppSymbol.copy)
                                 }
-                                
+
                                 if let v = val.value, !v.isEmpty {
                                     Button {
                                         copyToClipboard(v, toast: "Variable Value Copied")
                                     } label: {
-                                        Label("Copy Value", systemImage: "doc.on.doc.fill")
+                                        Label("Copy Value", systemImage: AppSymbol.copy)
                                     }
                                 }
-                                
+
                                 Divider()
-                                
+
                                 Button(role: .destructive) {
                                     HapticManager.impact(.medium)
                                     varNameToDelete = key
                                     showingDeleteAlert = true
                                 } label: {
-                                    Label("Delete", systemImage: "trash")
+                                    Label("Delete", systemImage: AppSymbol.delete)
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
+                                ConfirmDeleteSwipeButton {
                                     HapticManager.impact(.medium)
                                     varNameToDelete = key
                                     showingDeleteAlert = true
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
                                 }
-                                .tint(.red)
                             }
                         }
                     }
                 }
             }
-            
+
             if !secretVariables.isEmpty {
                 Section(header: Text("Encrypted Secrets (\(secretVariables.count))")) {
                     ForEach(Array(secretVariables.keys.sorted()), id: \.self) { key in
@@ -201,28 +230,25 @@ struct PagesVariablesView: View {
                                 Button {
                                     copyToClipboard(key, toast: "Secret Name Copied")
                                 } label: {
-                                    Label("Copy Name", systemImage: "doc.on.doc")
+                                    Label("Copy Name", systemImage: AppSymbol.copy)
                                 }
-                                
+
                                 Divider()
-                                
+
                                 Button(role: .destructive) {
                                     HapticManager.impact(.medium)
                                     varNameToDelete = key
                                     showingDeleteAlert = true
                                 } label: {
-                                    Label("Delete Secret", systemImage: "trash")
+                                    Label("Delete Secret", systemImage: AppSymbol.delete)
                                 }
                             }
                             .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button(role: .destructive) {
+                                ConfirmDeleteSwipeButton {
                                     HapticManager.impact(.medium)
                                     varNameToDelete = key
                                     showingDeleteAlert = true
-                                } label: {
-                                    Label("Delete", systemImage: "trash")
                                 }
-                                .tint(.red)
                             }
                         }
                     }
@@ -230,71 +256,51 @@ struct PagesVariablesView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .listState(
-            isEmpty: currentEnvVars.isEmpty,
-            emptyTitle: "No Variables or Secrets",
-            emptySystemImage: "key.fill",
-            emptyDescription: "No environment variables or encrypted secrets configured for \(selectedEnv.capitalized) environment.",
-            emptyActionTitle: "Add Variable or Secret",
-            emptyAction: { showingAddVariableSheet = true }
-        )
     }
-    
+
     @ViewBuilder
     private func variableRow(key: String, value: PagesEnvVarValue) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(
-                icon: value.isSecret ? "lock.fill" : "textformat",
-                color: value.isSecret ? .purple : .blue
-            )
-            
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(key)
-                        .font(.body.monospaced().weight(.semibold))
-                        .foregroundStyle(.primary)
-                    
-                    if value.isSecret {
-                        Text("Secret")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.purple)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Capsule().fill(Color.purple.opacity(0.12)))
-                    }
-                }
-                
+        IconListRow(
+            title: Text(verbatim: key),
+            subtitle: value.isSecret
+                ? Text(verbatim: "••••••••••••••••")
+                : value.value.flatMap { $0.isEmpty ? nil : Text(verbatim: $0) },
+            systemImage: value.isSecret ? AppSymbol.lock : AppSymbol.textFormat
+        ) {
+            HStack(spacing: 6) {
                 if value.isSecret {
-                    Text("••••••••••••••••")
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                } else if let txt = value.value, !txt.isEmpty {
-                    Text(txt)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    Text("Secret").capsuleBadge(.accent)
                 }
+                RowChevron()
             }
-            
-            Spacer()
-            
-            Image(systemName: "chevron.right")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
         }
-        .padding(.vertical, 2)
-        .contentShape(Rectangle())
     }
-    
+
+    private func refreshFromServer() async {
+        isLoadingFresh = true
+        do {
+            let fresh = try await PagesService.shared.getPagesProject(
+                accountId: accountId, projectName: project.name
+            )
+            productionEnvVars = fresh.deploymentConfigs?.production?.envVars ?? [:]
+            previewEnvVars = fresh.deploymentConfigs?.preview?.envVars ?? [:]
+            hasFreshData = true
+            loadError = nil
+        } catch {
+            loadError = error.localizedDescription
+        }
+        isLoadingFresh = false
+    }
+
     private func deleteVariable(name: String) {
+        guard hasFreshData else { return }
         guard !isDeleting else { return }
         isDeleting = true
-        
+
         Task {
             var updated = currentEnvVars
             updated.removeValue(forKey: name)
-            
+
             do {
                 try await PagesService.shared.updatePagesEnvVars(
                     accountId: accountId,
@@ -302,7 +308,7 @@ struct PagesVariablesView: View {
                     environment: selectedEnv,
                     envVars: updated
                 )
-                
+
                 await MainActor.run {
                     if selectedEnv == "production" {
                         productionEnvVars.removeValue(forKey: name)
@@ -311,7 +317,7 @@ struct PagesVariablesView: View {
                     }
                     varNameToDelete = nil
                     isDeleting = false
-                    ToastManager.shared.showSuccess("Variable Deleted", icon: "trash.fill")
+                    ToastManager.shared.showSuccess("Variable Deleted")
                     HapticManager.notification(.success)
                 }
             } catch {
@@ -345,14 +351,14 @@ struct PagesAddVariableSheetView: View {
     var initialValue: String = ""
     var initialIsSecret: Bool = false
     let onSave: ([String: PagesEnvVarValue]) -> Void
-    
+
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var value: String
     @State private var isSecret: Bool
     @State private var isSaving = false
     @State private var errorMessage: String?
-    
+
     init(
         accountId: String,
         projectName: String,
@@ -375,38 +381,37 @@ struct PagesAddVariableSheetView: View {
         _value = State(initialValue: initialValue)
         _isSecret = State(initialValue: initialIsSecret)
     }
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(header: Text("Variable Details")) {
-                    TextField("Variable Name (e.g. API_KEY)", text: $name)
-                        .font(.body.monospaced())
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .disabled(!initialName.isEmpty)
-                    
-                    TextField("Value", text: $value)
-                        .font(.body)
-                        .autocorrectionDisabled()
-                    
-                    Toggle("Encrypt Value (Secret)", isOn: $isSecret)
-                }
-                
-                if let err = errorMessage {
-                    Section {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(.red)
-                            Text(verbatim: err)
-                                .font(.caption)
-                                .foregroundStyle(.red)
-                        }
+                Section {
+                    LabeledFormField(
+                        title: "Variable Name", icon: AppSymbol.key, text: $name,
+                        prompt: "API_KEY", keyboard: .asciiCapable, isTechnical: true, autocapitalization: .characters
+                    )
+                    .disabled(!initialName.isEmpty)
+
+                    if isSecret {
+                        LabeledFormField(
+                            title: "Secret Value", icon: AppSymbol.lock, text: $value,
+                            isTechnical: true, isSecure: true
+                        )
+                    } else {
+                        LabeledFormField(
+                            title: "Value", icon: AppSymbol.textFormat, text: $value,
+                            isTechnical: true
+                        )
+                    }
+
+                    FeatureToggleRow(title: "Encrypt Value (Secret)", icon: AppSymbol.lock, settingId: nil, isOn: isSecret) {
+                        isSecret = $0
                     }
                 }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissible()
             .navigationTitle(initialName.isEmpty ? LocalizedStringKey("Add Variable") : LocalizedStringKey("Edit Variable"))
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
@@ -434,7 +439,7 @@ struct PagesAddVariableSheetView: View {
                                     envVars: updated
                                 )
                                 onSave(updated)
-                                ToastManager.shared.showSuccess("Variable Saved", icon: "key.fill")
+                                ToastManager.shared.showSuccess("Variable Saved")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } catch {

@@ -1,151 +1,126 @@
 import SwiftUI
 
 // MARK: - TurnstileDetailView
+
 // Apple HIG Compliant Cloudflare Turnstile Inspection, Key Rotation & Multi-Language Code Integration
 
 struct TurnstileDetailView: View {
     @State var widget: TurnstileWidget
     var viewModel: TurnstileViewModel?
-    
+
     @State private var selectedTab = "frontend"
     @State private var frontendFramework = "html"
     @State private var backendLang = "node"
-    
+
     @State private var showingEditSheet = false
     @State private var showingRotateAlert = false
     @State private var isRotatingSecret = false
     @State private var currentSecret: String?
-    
+    @State private var isSecretRevealed = false
+
     init(widget: TurnstileWidget, viewModel: TurnstileViewModel? = nil) {
         _widget = State(initialValue: widget)
         self.viewModel = viewModel
         _currentSecret = State(initialValue: widget.secret)
     }
-    
+
     var body: some View {
         List {
+            Section {
+                ResourceHeaderCard(
+                    systemImage: AppSymbol.turnstile,
+                    title: widget.name,
+                    badges: [
+                        widget.mode.flatMap { $0.isEmpty ? nil : $0 }.map {
+                            HeaderBadge(verbatim: APIValueLabel.string($0), style: .neutral)
+                        } ?? HeaderBadge("Unknown", style: .neutral)
+                    ]
+                )
+                .cardListRow()
+            }
+
             // MARK: - Keys & Overview
+
             Section("Widget Credentials") {
-                LabeledContent("Widget Name", value: widget.name)
-                    .font(.body)
-                
-                LabeledContent("Mode") {
-                    Text((widget.mode ?? "Managed").capitalized)
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(.blue)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.blue.opacity(0.12)))
-                }
-                
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Sitekey (Public)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    
-                    HStack {
-                        Text(widget.sitekey)
-                            .font(.caption.monospaced())
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
+                ToolKeyValueRow(label: Text("Sitekey (Public)"), value: widget.sitekey, toast: "Sitekey Copied")
+                if let secret = currentSecret, !secret.isEmpty {
+                    // Masked by default, like the tunnel token; reveal is explicit.
+                    HStack(spacing: 8) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Secret Key (Private)")
+                                .font(.subheadline)
+                            Text(verbatim: isSecretRevealed ? secret : "••••••••••••••••")
+                                .font(.caption.monospaced())
+                                .displayValue()
+                                .lineLimit(isSecretRevealed ? 3 : 1)
+                                .textSelection(.enabled)
+                        }
                         Spacer()
                         Button {
-                            copyToClipboard(widget.sitekey, toast: "Sitekey Copied")
+                            copyToClipboard(secret, toast: "Secret Key Copied")
                         } label: {
-                            Image(systemName: "doc.on.doc")
+                            Image(systemName: AppSymbol.copy)
                                 .font(.caption)
-                                .foregroundStyle(.blue)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 2)
-                
-                if let secret = currentSecret, !secret.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Secret Key (Private)")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        
-                        HStack {
-                            Text(secret)
-                                .font(.caption.monospaced())
-                                .foregroundStyle(.primary)
-                                .lineLimit(1)
-                            Spacer()
-                            Button {
-                                copyToClipboard(secret, toast: "Secret Key Copied")
-                            } label: {
-                                Image(systemName: "doc.on.doc")
-                                    .font(.caption)
-                                    .foregroundStyle(.blue)
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Copy Secret Key")
+                        Button {
+                            HapticManager.impact(.light)
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isSecretRevealed.toggle()
                             }
-                            .buttonStyle(.plain)
+                        } label: {
+                            Image(systemName: isSecretRevealed ? AppSymbol.conceal : AppSymbol.reveal)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(isSecretRevealed ? Text("Hide token") : Text("Reveal token"))
                     }
-                    .padding(.vertical, 2)
                 }
-                
                 if let domains = widget.domains, !domains.isEmpty {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Allowed Domains")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                        Text(domains.joined(separator: ", "))
-                            .font(.footnote)
-                            .foregroundStyle(.primary)
-                    }
-                    .padding(.vertical, 2)
+                    LabeledValueRow(title: "Allowed Domains", value: domains.joined(separator: ", "), isTechnical: true)
                 }
             }
-            
+
             // MARK: - Management Actions
+
             if viewModel != nil {
                 Section("Management") {
-                    Button {
-                        HapticManager.impact(.light)
+                    FeatureButtonRow(title: "Edit Widget Settings", icon: AppSymbol.edit, trailing: { RowChevron() }) {
                         showingEditSheet = true
-                    } label: {
-                        Label("Edit Widget Settings", systemImage: "pencil")
-                            .font(.body)
                     }
-                    
-                    Button(role: .destructive) {
-                        HapticManager.impact(.medium)
+                    FeatureDestructiveRow(
+                        title: "Rotate Secret Key", icon: AppSymbol.sync,
+                        isRunning: isRotatingSecret
+                    ) {
                         showingRotateAlert = true
-                    } label: {
-                        HStack {
-                            Label("Rotate Secret Key", systemImage: "arrow.triangle.2.circlepath")
-                                .font(.body)
-                            Spacer()
-                            if isRotatingSecret {
-                                ProgressView()
-                            }
-                        }
                     }
-                    .disabled(isRotatingSecret)
                 }
             }
-            
+
             // MARK: - Code Integration Guide
+
             Section("Integration Code Generator") {
                 Picker("Layer", selection: $selectedTab) {
                     Text("Client-side").tag("frontend")
                     Text("Server Verification").tag("backend")
                 }
                 .pickerStyle(.segmented)
-                .padding(.vertical, 2)
                 .onChange(of: selectedTab) { _ in
                     HapticManager.selection()
                 }
-                
+
                 if selectedTab == "frontend" {
                     Picker("Framework", selection: $frontendFramework) {
                         Text("HTML / JS").tag("html")
                         Text("React / Next.js").tag("react")
                     }
                     .pickerStyle(.segmented)
-                    .padding(.vertical, 2)
                     .onChange(of: frontendFramework) { _ in
                         HapticManager.selection()
                     }
@@ -156,29 +131,22 @@ struct TurnstileDetailView: View {
                         Text("Go").tag("go")
                     }
                     .pickerStyle(.segmented)
-                    .padding(.vertical, 2)
                     .onChange(of: backendLang) { _ in
                         HapticManager.selection()
                     }
                 }
-                
-                VStack(alignment: .leading, spacing: 6) {
-                    ScrollView(.horizontal) {
-                        Text(verbatim: snippetCode)
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(.primary)
-                            .padding(.vertical, 2)
-                    }
-                    .scrollIndicators(.hidden)
-                    
-                    Button {
-                        copyToClipboard(snippetCode, toast: "Code Snippet Copied")
-                    } label: {
-                        Label("Copy Code Snippet", systemImage: "doc.on.doc")
-                            .font(.caption.weight(.semibold))
-                    }
+
+                ScrollView(.horizontal) {
+                    Text(verbatim: snippetCode)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(.primary)
+                        .textSelection(.enabled)
                 }
-                .padding(.vertical, 2)
+                .scrollIndicators(.hidden)
+
+                FeatureButtonRow(title: "Copy Code Snippet", icon: AppSymbol.copy, trailing: { RowChevron() }) {
+                    copyToClipboard(snippetCode, toast: "Code Snippet Copied")
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -202,10 +170,15 @@ struct TurnstileDetailView: View {
                 rotateSecret(invalidateImmediately: false)
             }
         } message: {
-            Text("Rotating the secret key will generate a new secret key for backend token verification. Existing backend deployments using the old secret key might be affected.")
+            Text(
+                """
+                Rotating the secret key will generate a new secret key for backend token verification. \
+                Existing backend deployments using the old secret key might be affected.
+                """
+            )
         }
     }
-    
+
     private func rotateSecret(invalidateImmediately: Bool) {
         guard let vm = viewModel else { return }
         isRotatingSecret = true
@@ -214,14 +187,15 @@ struct TurnstileDetailView: View {
                 let newSecret = try await vm.rotateSecret(sitekey: widget.sitekey, invalidateImmediately: invalidateImmediately)
                 self.currentSecret = newSecret
                 HapticManager.notification(.success)
-                ToastManager.shared.showSuccess("Secret Key Rotated", icon: "key.fill")
+                ToastManager.shared.showSuccess("Secret Key Rotated")
             } catch {
                 HapticManager.notification(.error)
+                ToastManager.shared.showError(raw: error.localizedDescription)
             }
             isRotatingSecret = false
         }
     }
-    
+
     private var snippetCode: String {
         if selectedTab == "frontend" {
             if frontendFramework == "html" {
@@ -309,15 +283,15 @@ struct EditTurnstileWidgetSheetView: View {
     let widget: TurnstileWidget
     let onUpdated: (TurnstileWidget) -> Void
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var name: String
     @State private var domainsText: String
     @State private var mode: String
     @State private var isSaving = false
     @State private var errorMessage: String?
-    
+
     let modes = ["managed", "non-interactive", "invisible"]
-    
+
     init(viewModel: TurnstileViewModel, widget: TurnstileWidget, onUpdated: @escaping (TurnstileWidget) -> Void) {
         self.viewModel = viewModel
         self.widget = widget
@@ -326,46 +300,35 @@ struct EditTurnstileWidgetSheetView: View {
         _domainsText = State(initialValue: (widget.domains ?? []).joined(separator: ", "))
         _mode = State(initialValue: widget.mode ?? "managed")
     }
-    
+
     var body: some View {
         NavigationStack {
             Form {
-                Section("Widget Details") {
-                    TextField("Widget Name", text: $name)
-                        .font(.body)
-                        .submitLabel(.next)
-                }
-                
                 Section {
-                    TextField("example.com, app.example.com", text: $domainsText)
-                        .font(.body.monospaced())
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Allowed Domains")
+                    LabeledFormField(title: "Widget Name", text: $name)
+                        .submitLabel(.next)
+                    LabeledFormField(
+                        title: "Allowed Domains", text: $domainsText,
+                        prompt: "example.com, app.example.com", keyboard: .URL, isTechnical: true
+                    )
                 } footer: {
-                    Text("Comma or newline separated list of hostnames.")
+                    FeatureFooter(text: "Comma or newline separated list of hostnames.")
                 }
-                
-                Section("Challenge Mode") {
-                    Picker("Mode", selection: $mode) {
+
+                Section {
+                    Picker(selection: $mode) {
                         ForEach(modes, id: \.self) { m in
-                            Text(m.capitalized).tag(m)
+                            Text(LocalizedStringKey(m.capitalized)).tag(m)
                         }
+                    } label: {
+                        FeatureRowLabel(title: "Challenge Mode", icon: AppSymbol.turnstile)
                     }
-                    .pickerStyle(.segmented)
+                    .selectableMenuValue()
                 }
-                
-                if let err = errorMessage {
-                    Section {
-                        Text(verbatim: err)
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                    }
-                }
+
+                PlanAwareErrorSection(message: errorMessage)
             }
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissible()
             .navigationTitle("Edit Widget")
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
@@ -399,7 +362,7 @@ struct EditTurnstileWidgetSheetView: View {
                                 )
                                 onUpdated(updated)
                                 HapticManager.notification(.success)
-                                ToastManager.shared.showSuccess("Widget Updated", icon: "checkmark.shield.fill")
+                                ToastManager.shared.showSuccess("Widget Updated")
                                 dismiss()
                             } catch {
                                 errorMessage = error.localizedDescription

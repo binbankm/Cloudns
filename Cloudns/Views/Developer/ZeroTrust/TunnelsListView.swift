@@ -1,22 +1,24 @@
 import SwiftUI
 
 // MARK: - TunnelsListView
+
 // Apple HIG Compliant Cloudflare Zero Trust Tunnels Overview
 
 struct TunnelsListView: View {
     let accountId: String
     @StateObject private var viewModel: TunnelsViewModel
     @State private var showingCreateTunnelSheet = false
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: TunnelsViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(summary: "Secure internal server ingress")
             if !viewModel.filteredTunnels.isEmpty {
-                Section {
+                Section(header: Text("Tunnels (\(viewModel.filteredTunnels.count))")) {
                     ForEach(viewModel.filteredTunnels) { tunnel in
                         NavigationLink {
                             TunnelDetailView(accountId: accountId, tunnel: tunnel)
@@ -27,13 +29,13 @@ struct TunnelsListView: View {
                             Button {
                                 copyToClipboard(tunnel.id, toast: "Tunnel ID Copied")
                             } label: {
-                                Label("Copy Tunnel ID", systemImage: "doc.on.doc")
+                                Label("Copy Tunnel ID", systemImage: AppSymbol.copy)
                             }
-                            
+
                             Button {
                                 copyToClipboard(tunnel.name, toast: "Tunnel Name Copied")
                             } label: {
-                                Label("Copy Tunnel Name", systemImage: "character.textbox")
+                                Label("Copy Tunnel Name", systemImage: AppSymbol.copy)
                             }
                         }
                     }
@@ -46,15 +48,16 @@ struct TunnelsListView: View {
             loadingMessage: "Loading Cloudflare Tunnels…",
             isEmpty: viewModel.hasFetchedData && viewModel.tunnels.isEmpty && viewModel.errorMessage == nil,
             emptyTitle: "No Tunnels Configured",
+            emptySystemImage: AppSymbol.tunnel,
             emptyDescription: "You haven't connected any Cloudflare Zero Trust Tunnels (cloudflared) in this account yet.",
             emptyActionTitle: "Create Tunnel",
             emptyAction: { showingCreateTunnelSheet = true },
             isSearchEmpty: viewModel.hasFetchedData && !viewModel.tunnels.isEmpty && viewModel.filteredTunnels.isEmpty && !viewModel.searchText.isEmpty,
             searchQuery: viewModel.searchText,
-            errorMessage: viewModel.errorMessage.map { LocalizedStringKey($0) },
+            errorMessage: viewModel.tunnels.isEmpty ? viewModel.errorMessage.map { LocalizedStringKey($0) } : nil,
             retryAction: { Task { await viewModel.fetchTunnels() } }
         )
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
         .searchable(
             text: $viewModel.searchText,
             placement: .navigationBarDrawer(displayMode: .always),
@@ -67,9 +70,9 @@ struct TunnelsListView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
                     showingCreateTunnelSheet = true
-                } label: { Image(systemName: "plus") }
-                .accessibilityLabel("Create Tunnel")
-                .keyboardShortcut("n", modifiers: .command)
+                } label: { Image(systemName: AppSymbol.add) }
+                    .accessibilityLabel("Create Tunnel")
+                    .keyboardShortcut("n", modifiers: .command)
             }
         }
         .sheet(isPresented: $showingCreateTunnelSheet) {
@@ -94,39 +97,30 @@ struct TunnelsListView: View {
 
 struct TunnelRowView: View {
     let tunnel: CFTunnel
-    
+
     private var isHealthy: Bool {
         tunnel.status?.lowercased() == "healthy"
     }
-    
+
     var body: some View {
-        HStack(spacing: 12) {
-            ListRowIcon(
-                icon: "network.badge.shield.half.filled",
-                color: isHealthy ? .green : .orange
-            )
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(tunnel.name)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                Text("ID: \(tunnel.id)")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        IconListRow(
+            title: Text(verbatim: tunnel.name),
+            subtitle: Text("ID: \(tunnel.id)"),
+            systemImage: AppSymbol.tunnel,
+            isActive: isHealthy
+        ) {
+            if isHealthy {
+                Text("Healthy").capsuleBadge(.success)
+            } else if let status = tunnel.status, !status.isEmpty {
+                APIValueLabel.text(status).capsuleBadge(
+                    status.lowercased() == "down" ? .error
+                        : (status.lowercased() == "degraded" ? .warning : .neutral)
+                )
+            } else {
+                // No status returned: unknown, never guessed as inactive.
+                Text("Unknown").capsuleBadge(.neutral)
             }
-            
-            Spacer()
-            
-            Text(isHealthy ? LocalizedStringKey("Healthy") : LocalizedStringKey(tunnel.status?.capitalized ?? "Inactive"))
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(isHealthy ? .green : .orange)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
-                .background(Capsule().fill((isHealthy ? Color.green : Color.orange).opacity(0.12)))
         }
-        .padding(.vertical, 2)
     }
 }
 
@@ -135,25 +129,23 @@ struct TunnelRowView: View {
 struct CreateTunnelSheetView: View {
     @ObservedObject var viewModel: TunnelsViewModel
     @Environment(\.dismiss) private var dismiss
-    
+
     @State private var tunnelName = ""
     @State private var isCreating = false
-    
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("my-tunnel", text: $tunnelName)
-                        .keyboardType(.asciiCapable)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                } header: {
-                    Text("Tunnel Name")
+                    LabeledFormField(
+                        title: "Tunnel Name", text: $tunnelName,
+                        prompt: "my-tunnel", keyboard: .asciiCapable, isTechnical: true
+                    )
                 } footer: {
-                    Text("Name your Zero Trust Cloudflare Tunnel (e.g. home-server-tunnel).")
+                    FeatureFooter(text: "Name your Zero Trust Cloudflare Tunnel (e.g. home-server-tunnel).")
                 }
             }
-            .scrollDismissesKeyboard(.interactively)
+            .keyboardDismissible()
             .navigationTitle("New Tunnel")
             .navigationBarTitleDisplayMode(.inline)
             .presentationDragIndicator(.visible)
@@ -167,7 +159,7 @@ struct CreateTunnelSheetView: View {
                             isCreating = true
                             let success = await viewModel.createTunnel(name: tunnelName.trimmingCharacters(in: .whitespaces))
                             if success {
-                                ToastManager.shared.showSuccess("Tunnel Created", icon: "network.badge.shield.half.filled")
+                                ToastManager.shared.showSuccess("Tunnel Created")
                                 HapticManager.notification(.success)
                                 dismiss()
                             } else {
@@ -176,7 +168,6 @@ struct CreateTunnelSheetView: View {
                             isCreating = false
                         }
                     }
-                    .fontWeight(.semibold)
                     .disabled(tunnelName.trimmingCharacters(in: .whitespaces).isEmpty || isCreating)
                 }
             }

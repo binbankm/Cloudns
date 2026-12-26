@@ -5,17 +5,17 @@ import Foundation
 @MainActor
 public final class RecentZonesManager {
     public static let shared = RecentZonesManager()
-    
+
     private let maxHistoryCount = 10
-    
+
     private init() {}
-    
+
     private var storageKey: String {
         let email = UserDefaults.standard.string(forKey: AppStorageKey.activeAccountEmail)
             .flatMap { $0.isEmpty ? nil : $0 } ?? "default"
         return "recentZoneIds_\(email)"
     }
-    
+
     public var recentZoneIds: [String] {
         get {
             UserDefaults.standard.stringArray(forKey: storageKey) ?? UserDefaults.standard.stringArray(forKey: AppStorageKey.recentZoneIds) ?? []
@@ -24,7 +24,7 @@ public final class RecentZonesManager {
             UserDefaults.standard.set(newValue, forKey: storageKey)
         }
     }
-    
+
     public func recordVisit(zoneId: String) {
         guard !zoneId.isEmpty else { return }
         var current = recentZoneIds.filter { $0 != zoneId }
@@ -33,17 +33,19 @@ public final class RecentZonesManager {
             current = Array(current.prefix(maxHistoryCount))
         }
         recentZoneIds = current
-        
+        WidgetZoneChoiceSync.publish()
+
         NotificationCenter.default.post(name: .recentZonesDidUpdate, object: nil, userInfo: ["zoneId": zoneId])
     }
-    
+
     public func removeZone(zoneId: String) {
         guard !zoneId.isEmpty else { return }
         let current = recentZoneIds.filter { $0 != zoneId }
         recentZoneIds = current
+        WidgetZoneChoiceSync.publish()
         NotificationCenter.default.post(name: .recentZonesDidUpdate, object: nil, userInfo: ["zoneId": zoneId])
     }
-    
+
     public func getRecentZones(from allZones: [Zone], limit: Int = 3) -> [Zone] {
         let recents = recentZoneIds.compactMap { id in allZones.first(where: { $0.id == id }) }
         if recents.count >= limit {
@@ -56,10 +58,11 @@ public final class RecentZonesManager {
         }
         return result
     }
-    
+
     public func clearAll() {
         recentZoneIds = []
         UserDefaults.standard.removeObject(forKey: AppStorageKey.recentZoneIds)
+        WidgetZoneChoiceSync.publish()
         NotificationCenter.default.post(name: .recentZonesDidUpdate, object: nil)
     }
 }

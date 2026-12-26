@@ -2,21 +2,23 @@ import Foundation
 import SwiftUI
 
 // MARK: - DurableObjectsView
+
 // Apple HIG Compliant Cloudflare Durable Objects Namespace Browser
 
 struct DurableObjectsView: View {
     let accountId: String
     @StateObject private var viewModel: DurableObjectsViewModel
-    
+
     init(accountId: String) {
         self.accountId = accountId
         _viewModel = StateObject(wrappedValue: DurableObjectsViewModel(accountId: accountId))
     }
-    
+
     var body: some View {
         List {
+            FeatureHintSection(summary: "Coordinated edge state namespaces")
             if !viewModel.filteredNamespaces.isEmpty {
-                Section(header: Text("Namespaces (\(viewModel.namespaces.count))")) {
+                Section(header: Text("Namespaces (\(viewModel.filteredNamespaces.count))")) {
                     ForEach(viewModel.filteredNamespaces) { ns in
                         NavigationLink(destination: DurableObjectNamespaceDetailView(accountId: accountId, namespace: ns)) {
                             nsRow(ns)
@@ -25,14 +27,14 @@ struct DurableObjectsView: View {
                             Button {
                                 copyToClipboard(ns.id, toast: "Namespace ID Copied")
                             } label: {
-                                Label("Copy Namespace ID", systemImage: "doc.on.doc")
+                                Label("Copy Namespace ID", systemImage: AppSymbol.copy)
                             }
-                            
+
                             if let s = ns.script {
                                 Button {
                                     copyToClipboard(s, toast: "Script Name Copied")
                                 } label: {
-                                    Label("Copy Script Name", systemImage: "curlybraces")
+                                    Label("Copy Script Name", systemImage: AppSymbol.copy)
                                 }
                             }
                         }
@@ -41,7 +43,7 @@ struct DurableObjectsView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .scrollDismissesKeyboard(.interactively)
+        .keyboardDismissible()
         .searchable(
             text: $viewModel.searchText,
             placement: .navigationBarDrawer(displayMode: .always),
@@ -57,7 +59,7 @@ struct DurableObjectsView: View {
             loadingMessage: "Loading Durable Objects…",
             isEmpty: viewModel.hasFetchedData && viewModel.namespaces.isEmpty,
             emptyTitle: "No Durable Objects",
-            emptySystemImage: "cube.fill",
+            emptySystemImage: AppSymbol.durableObjects,
             emptyDescription: "Durable Objects namespaces are created via Wrangler migrations inside your Worker code.",
             emptyActionTitle: "Refresh",
             emptyAction: { Task { await viewModel.fetchNamespaces() } },
@@ -72,35 +74,18 @@ struct DurableObjectsView: View {
             }
         }
     }
-    
+
     @ViewBuilder
     private func nsRow(_ ns: DurableObjectNamespace) -> some View {
-        HStack(spacing: 12) {
-            ListRowIcon(icon: "cube.fill", color: .cyan)
-            
-            VStack(alignment: .leading, spacing: 2) {
-                Text(ns.displayName)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(.primary)
-                
-                if let s = ns.script {
-                    Text("Script: \(s)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            
-            Spacer()
-            
+        IconListRow(
+            title: Text(verbatim: ns.displayName),
+            subtitle: ns.script.map { Text("Script: \($0)") },
+            systemImage: AppSymbol.durableObjects
+        ) {
             if let cls = ns.class {
-                Text(cls)
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(.cyan)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 2)
-                    .background(Capsule().fill(Color.cyan.opacity(0.12)))
+                Text(verbatim: cls)
+                    .capsuleBadge(.accent)
             }
         }
-        .padding(.vertical, 2)
     }
 }
