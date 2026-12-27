@@ -1,0 +1,35 @@
+import Combine
+import Foundation
+import SwiftUI
+
+@MainActor
+final class TunnelsViewModel: BaseLoadableViewModel {
+    let accountId: String
+    private let tunnelService: TunnelServiceProtocol
+
+    @Published var tunnels: [CFTunnel] = []
+
+    init(accountId: String, tunnelService: TunnelServiceProtocol = TunnelService.shared) {
+        self.accountId = accountId
+        self.tunnelService = tunnelService
+        super.init()
+    }
+
+    func fetchTunnels() async {
+        await executeLoadingTask {
+            self.tunnels = try await self.tunnelService.getTunnels(accountId: self.accountId)
+        }
+    }
+
+    func createTunnel(name: String) async -> Bool {
+        do {
+            let created = try await tunnelService.createTunnel(accountId: accountId, name: name)
+            tunnels.insert(created, at: 0)
+            await SWRCacheStore.shared.remove(forKey: SWRCacheStore.accountScopedKey("dashboard_overview_snapshot"))
+            NotificationCenter.default.post(name: .developerResourceMutated, object: nil)
+            return true
+        } catch {
+            return false
+        }
+    }
+}

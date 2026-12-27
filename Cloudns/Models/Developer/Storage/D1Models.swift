@@ -1,0 +1,56 @@
+import Foundation
+
+// MARK: - D1 Database Models
+
+public struct D1Database: Codable, Identifiable, Equatable, Sendable {
+    public var id: String { uuid }
+    public let uuid: String
+    public let name: String
+    public let version: String?
+    public let numTables: Int?
+    public let fileSize: Int?
+    public let createdAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case uuid, name, version
+        case numTables = "num_tables"
+        case fileSize = "file_size"
+        case createdAt = "created_at"
+    }
+
+    public init(uuid: String, name: String, numTables: Int? = nil, fileSize: Int? = nil, createdAt: String? = nil) {
+        self.uuid = uuid
+        self.name = name
+        self.version = nil
+        self.numTables = numTables
+        self.fileSize = fileSize
+        self.createdAt = createdAt
+    }
+
+    public var formattedSize: String {
+        guard let size = fileSize else { return "0 B" }
+        return ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file)
+    }
+}
+
+public struct D1QueryResult: Codable, Equatable, Sendable {
+    public let success: Bool
+    public let query: String
+    public let durationMs: Double
+    public let rowsRead: Int
+    public let rowsWritten: Int
+    public let columns: [String]
+    public let rows: [[String: String]]
+    public let rawJson: String?
+
+    public init(success: Bool, query: String, durationMs: Double, rowsRead: Int, rowsWritten: Int, columns: [String], rows: [[String: String]], rawJson: String? = nil) {
+        self.success = success
+        self.query = query
+        self.durationMs = durationMs
+        self.rowsRead = rowsRead
+        self.rowsWritten = rowsWritten
+        self.columns = columns
+        self.rows = rows
+        self.rawJson = rawJson
+    }
+}

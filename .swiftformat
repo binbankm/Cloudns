@@ -1,0 +1,13 @@
+# Cloudns · SwiftFormat 统一格式配置
+# CI 用 `swiftformat --lint` 检查，任何不一致都会让构建失败。
+# 原则：只管排版（缩进、空格、空行、括号位置、import 顺序），
+# 不启用会改写代码结构或语义的规则，所以用白名单 --rules 而不是全量默认规则。
+--swiftversion 5.10
+--indent 4
+--tabwidth 4
+--ifdef no-indent
+--importgrouping alpha
+--wraparguments preserve
+--wrapparameters preserve
+--wrapcollections preserve
+--rules indent,trailingSpace,blankLinesAroundMark,sortImports,duplicateImports,spaceAroundOperators,spaceAroundBraces,spaceAroundBrackets,spaceAroundParens,spaceInsideBraces,spaceInsideBrackets,spaceInsideParens,spaceAroundComments,spaceInsideComments,blankLinesAtStartOfScope,blankLinesAtEndOfScope,blankLinesBetweenScopes,consecutiveBlankLines,consecutiveSpaces,emptyBraces,linebreakAtEndOfFile,braces,elseOnSameLine,semicolons,linebreaks,leadingDelimiters,modifierOrder,todos

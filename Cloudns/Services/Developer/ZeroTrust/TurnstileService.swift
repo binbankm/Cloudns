@@ -1,0 +1,56 @@
+import Foundation
+
+protocol TurnstileServiceProtocol: Sendable {
+    func getTurnstileWidgets(accountId: String) async throws -> [TurnstileWidget]
+    func createTurnstileWidget(accountId: String, input: TurnstileCreateInput) async throws -> TurnstileWidget
+    func updateTurnstileWidget(accountId: String, sitekey: String, input: TurnstileUpdateInput) async throws -> TurnstileWidget
+    func deleteTurnstileWidget(accountId: String, sitekey: String) async throws
+    func rotateTurnstileSecret(accountId: String, sitekey: String, invalidateImmediately: Bool) async throws -> String
+}
+
+final class TurnstileService: TurnstileServiceProtocol {
+    static let shared = TurnstileService()
+
+    private let client = HTTPNetworkClient.shared
+    private let factory = AuthenticatedRequestFactory.shared
+
+    private init() {}
+
+    func getTurnstileWidgets(accountId: String) async throws -> [TurnstileWidget] {
+        let widgets: [TurnstileWidget] = try await PaginatedFetch.allPages(path: "accounts/\(accountId)/challenges/widgets", perPage: 100)
+        return widgets
+    }
+
+    func createTurnstileWidget(accountId: String, input: TurnstileCreateInput) async throws -> TurnstileWidget {
+        let encoder = JSONEncoder()
+        let data = try encoder.encode(input)
+        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/challenges/widgets", method: "POST", body: data)
+        let (widget, _): (TurnstileWidget?, ResultInfo?) = try await client.performRequest(request)
+        guard let w = widget else { throw APIError.cloudflareError("Failed to create Turnstile widget") }
+        return w
+    }
+
+    func updateTurnstileWidget(accountId: String, sitekey: String, input: TurnstileUpdateInput) async throws -> TurnstileWidget {
+        let encoder = JSONEncoder()
+        let data = try encoder.encode(input)
+        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/challenges/widgets/\(sitekey)", method: "PUT", body: data)
+        let (widget, _): (TurnstileWidget?, ResultInfo?) = try await client.performRequest(request)
+        guard let w = widget else { throw APIError.cloudflareError("Failed to update Turnstile widget") }
+        return w
+    }
+
+    func deleteTurnstileWidget(accountId: String, sitekey: String) async throws {
+        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/challenges/widgets/\(sitekey)", method: "DELETE")
+        try await client.performVoidRequest(request)
+    }
+
+    func rotateTurnstileSecret(accountId: String, sitekey: String, invalidateImmediately: Bool = false) async throws -> String {
+        let payload = ["invalidate_immediately": invalidateImmediately]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let request = try factory.createAuthenticatedRequest(path: "accounts/\(accountId)/challenges/widgets/\(sitekey)/rotate_secret", method: "POST", body: data)
+        struct RotateRes: Codable { let secret: String? }
+        let (res, _): (RotateRes?, ResultInfo?) = try await client.performRequest(request)
+        guard let sec = res?.secret else { throw APIError.cloudflareError("Failed to rotate secret") }
+        return sec
+    }
+}
